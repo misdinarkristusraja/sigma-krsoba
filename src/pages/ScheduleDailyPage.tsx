@@ -1600,10 +1600,6 @@ const LITURGY_BORDER: Record<string, string> = {
   Hitam:     'border-gray-600',
 };
 
-function parseSlotSchedPub(draftNote: string | null, fallback: string) {
-  return parseSlotScheduleUniversal(draftNote, fallback);
-}
-
 export function PublicSchedulePage({ internal = false }: { internal?: boolean }) {
   const [events, setEvents] = useState<any[]>([]);
   const [loading, setLoad]  = useState(true);
@@ -1627,7 +1623,7 @@ export function PublicSchedulePage({ internal = false }: { internal?: boolean })
     const asgn         = ev.assignments || [];
     const pics         = ev.event_pics  || [];
     const borderCls    = LITURGY_BORDER[ev.warna_liturgi] || 'border-green-500';
-    const slotSched    = isMK ? parseSlotSchedPub(ev.draft_note, ev.tanggal_tugas) : [];
+    const slotSched    = isMK ? (ev.slot_schedule || []) : [];
     const pelatihNicks = (ev.event_pelatih || [])
       .sort((a: any, b: any) => a.urutan - b.urutan)
       .map((p: any) => p.nama).filter(Boolean);
@@ -1669,12 +1665,11 @@ export function PublicSchedulePage({ internal = false }: { internal?: boolean })
             const people   = asgn.filter((a: any) => a.slot_number === slot);
             const slotPics = pics.filter((p: any) => p.slot === slot).sort((a: any, b: any) => a.urutan - b.urutan);
             const picNames = slotPics.map((p: any) => p.nama).join(' & ') || null;
-            const hpA      = slotPics[0]?.hp || null;
 
             let jamLabel: string;
             let tglLabel: string;
             if (isMK) {
-              const sc = slotSched.find(s => s.slot === slot);
+              const sc = slotSched.find((s: { slot: number }) => s.slot === slot);
               jamLabel = `Misa ${slot} · ${sc?.jam || '07.00'}`;
               tglLabel = sc?.tanggal ? formatDate(sc.tanggal, 'EEEE, dd MMM') : '';
             } else {
@@ -1694,11 +1689,6 @@ export function PublicSchedulePage({ internal = false }: { internal?: boolean })
                       <p className="text-[11px] text-brand-700 dark:text-amber-400 flex items-center gap-1 font-medium">
                         👤 PIC: {picNames}
                       </p>
-                      {hpA && (
-                        <p className="text-[10px] text-gray-400 dark:text-slate-400 ml-3.5">
-                          📱 <a href={`https://wa.me/${hpA.replace(/\D/g,'')}`} target="_blank" rel="noreferrer" className="text-green-600 dark:text-green-400 hover:underline">{hpA}</a>
-                        </p>
-                      )}
                     </div>
                   ) : null}
                 </div>
