@@ -1,0 +1,36 @@
+# Perbaikan rekap latihan lintas minggu
+
+**Tujuan:** mengaitkan latihan dengan acara yang benar dan menghasilkan satu rekap yang konsisten untuk jadwal, tugas, poin, streak, dan laporan.
+
+**Lingkungan:** implementasi di branch `preview`, database uji `sigmakr-preview` (`joulumjfayvltaagjzeu`). Tidak menjalankan migrasi, penghitungan ulang, atau mengubah data di production dalam tahap preview. Jangan menyalin data anggota production tanpa keputusan dan perlindungan yang sesuai.
+
+**Fakta yang sudah diperiksa:** `update_rekap_poin()` pada database production mengelompokkan latihan berdasarkan tanggal scan dan bukan `event_id`; migrasi 026 menimpa perilaku sadar-acara pada migrasi 011. `RecapPage.tsx` menghitung ulang di browser dan memfilter minggu scan sebelum menggunakan minggu acara. Pemindai umum memilih latihan pertama yang cocok dan tidak memuat `latihan_hari_alt`; pemindai misa besar menyimpan attendance dan scan terpisah. Poin digunakan oleh leaderboard, statistik, streak, analisis, dan alokasi. Database preview memiliki hak eksekusi RPC terbatas; aplikasi preview Vercel belum terhubung.
+
+## Kontrak yang diusulkan
+
+- Setiap scan baru dikaitkan dengan `event_id` yang ditentukan secara eksplisit dan sesi latihan bila tersedia. Jika pilihan ambigu, minta petugas memilih; jangan memilih secara diam-diam. Catatan lama tanpa hubungan pasti masuk daftar peninjauan dan tidak ditebak.
+- Latihan dapat berlangsung jauh sebelum tugas, termasuk bulan yang berbeda: sesi terhubung ke acara sejak dibuat, waktu scan sebenarnya dipertahankan, dan hasil latihan masuk rekap acara tersebut. Bila beberapa acara berlatih pada tanggal yang sama, petugas memilih sesi yang tepat.
+- Minggu tugas didasarkan pada tanggal acara dan aturan Sabtu–Jumat yang digunakan produk; latihan Jumat mengikuti minggu acara yang dilatih. Tanggal, jam, dan batas hari menggunakan `Asia/Jakarta`, tidak bergantung pada zona perangkat.
+- Fakta kehadiran dan assignment tetap dapat diaudit. Poin dan kondisi dihitung satu kali di database per anggota dan acara. Dua acara dalam minggu yang sama menghasilkan dua hasil terpisah; laporan mingguan menjumlahkan hasil acara tanpa menggabungkan fakta kehadiran lintas acara. Tabel rekap mingguan lama dan semua konsumennya memerlukan strategi kompatibilitas dan migrasi yang teruji.
+- Perubahan harus mempertahankan arti K1–K6, swap, ketidakhadiran beralasan, misa harian, misa khusus, serta kontrol akses yang ada. Jangan menerbitkan K6 sebelum jendela tugas yang relevan selesai; waktu finalisasi harus ditetapkan sesuai aturan operasional.
+- Penghitungan ulang lama adalah operasi terpisah dan dapat ditinjau: hasil simulasi, data ambigu, perubahan kondisi/poin dan streak, snapshot atau pemulihan teruji, lalu penerapan terbatas dan idempoten.
+
+## Urutan pekerjaan
+
+1. **Inventaris dan uji reproduksi.** Di `supabase/tests/rekap_event_mapping.sql`, buat data sintetis di dalam transaksi rollback: latihan Jumat 4 September 2026 pada acara Minggu 6 September; pastikan hanya masuk minggu 5 September. Tambahkan kasus dua acara, scan tanpa acara, latihan alternatif, Sabtu sebelum/sesudah 07.00 WIB, pergantian tahun, swap dan dua sesi. Jalankan terhadap database preview dan catat kegagalan awal. Periksa bentuk fungsi dan RLS kedua database secara baca-saja; jangan mengasumsikan definisinya sama.
+2. **Tetapkan kontrak peristiwa dan periode.** Buat migrasi baru melalui `supabase migration new`. Buat rekap kanonis dengan satu hasil per anggota dan acara, serta agregasi mingguan kompatibel yang menjumlahkan hasil per acara; pertahankan hak `service_role` untuk cron dan wrapper administrator. Sertakan pemicu atau proses pembaruan yang menangani scan, assignment, perubahan jadwal dan swap; jalankan ulang dua kali dan pastikan hasil sama. Bedakan scan tugas, latihan, walk-in dan pengganti agar poin tidak tercampur antaracara. Uji dua acara seminggu menghasilkan dua hasil dan jumlah mingguan yang benar, serta tidak ada K6 sebelum batas finalisasi.
+3. **Perbaiki pemindai.** Di `src/pages/ScanPage.tsx`, sertakan tanggal alternatif dan pilih acara berdasarkan penugasan; tampilkan pilihan bila lebih dari satu kandidat. Di `src/pages/ScanLatihanPage.tsx`, tulis scan dan attendance lewat satu transaksi server yang memeriksa peran, acara dan sesi serta mencegah duplikasi. Uji gagal di tengah transaksi, sesi salah, scan ulang, dua acara, dan perangkat di zona waktu berbeda.
+4. **Satukan pembaca.** Di `src/pages/RecapPage.tsx`, ganti perhitungan mingguan `buildRekap` dengan pembacaan hasil database yang dilindungi RLS; filter berdasarkan periode acara, bukan tanggal scan. Pertahankan kebutuhan laporan mentah dan harian dengan label berbeda. Pastikan pagination dan penanganan error tidak mengubah data yang hilang menjadi angka nol. Verifikasi `src/hooks/useMemberStats.ts`, `src/pages/StatistikPage.tsx`, `src/pages/AnalisisPage.tsx`, `src/pages/schedule/hooks/useAutoAssign.ts`, `src/lib/majorMassService.ts`, dan RPC `get_leaderboard` menggunakan definisi dan cakupan yang konsisten.
+5. **Cron dan hak akses.** Uji `supabase/functions/cron-rekap/index.ts` terhadap preview: token yang benar, penolakan token lain, failure propagation, waktu WIB, dan job yang benar-benar terjadwal. Verifikasi `admin_recalc_rekap`, `recalculate_streaks` dan akses RLS untuk anon, anggota, pelatih, pengurus, administrator dan service role. Streak tetap dihitung mingguan berdasarkan agregasi acara, tanpa menggandakan satu minggu ketika ada dua acara. Jangan mengasumsikan Edge Function yang ada dalam repo sudah dideploy atau dijadwalkan.
+6. **Rekonsiliasi riwayat.** Buat simulasi rentang tanggal yang eksplisit dengan hasil lama versus baru per anggota/minggu, termasuk poin, kondisi, K6, streak dan efek skor alokasi. Pisahkan scan ambigu untuk pemeriksaan manual. Uji pemulihan dan penjalanan berulang di preview. Jangan menulis ulang production sampai laporan dan keputusan terkait riwayat siap ditinjau.
+7. **Verifikasi dan rilis.** Jalankan tes SQL preview, `npm test`, `npm run lint`, `npm run build`, serta uji alur browser scan → rekap → leaderboard/streak → alokasi menggunakan akun dan data sintetis. Pastikan Vercel branch `preview` memakai URL/key Supabase preview dan `main` memakai production, lalu uji deployment aktual. Simpan migrasi, tes, dan langkah pemulihan di Git; validasi perubahan preview sebelum penggabungan atau migrasi production.
+
+## Keputusan yang harus dikonfirmasi sebelum menerapkan aturan
+
+- Penutupan per acara pukul 23.59 WIB pada hari tugas (keputusan pengguna). Tentukan perlakuan bila tanggal tugas atau waktu penutupan diubah setelah finalisasi.
+- Acara mingguan membutuhkan satu sesi; acara khusus dapat mengatur jumlah minimal sesi per acara (keputusan pengguna). Tentukan cara menampilkan dan memvalidasi konfigurasi itu di form pengurus.
+- Untuk data lama tanpa `event_id` atau dengan lebih dari satu kandidat, siapa yang memverifikasi dan bagaimana koreksi dicatat?
+
+## Batas pemeriksaan sekarang
+
+Pemeriksaan ini menelusuri kode, definisi fungsi dan hak RPC, bukan uji langsung setiap integrasi. Belum dipastikan cron aktif, Edge Function terdeploy, Vercel preview terhubung, perangkat kamera berfungsi, atau data riwayat production cocok. Tidak ada jaminan seluruh fitur bebas error tanpa uji menyeluruh tersebut.

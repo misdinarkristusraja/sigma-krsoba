@@ -379,6 +379,10 @@ export function EditEventModal({ editEvent, setEditEvent, picOptions, loadEvents
   }
 
   async function handleSaveAll() {
+    if (isMK && (!Number.isInteger(editEvent.min_sesi_latihan) || editEvent.min_sesi_latihan < 1)) {
+      toast.error('Minimal sesi latihan harus berupa angka bulat minimal 1.');
+      return;
+    }
     setSavingPics(true);
     try {
       // Save PICs first (before saveEditEvent unmounts modal via setEditEvent(null))
@@ -415,7 +419,7 @@ export function EditEventModal({ editEvent, setEditEvent, picOptions, loadEvents
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="label">Tanggal Latihan (Sabtu)</label>
+              <label className="label">Tanggal Latihan</label>
               <input type="date" className="input" value={editEvent.tanggal_latihan||''}
                 onChange={e=>setEditEvent((v:any)=>({...v, tanggal_latihan:e.target.value}))}/>
             </div>
@@ -438,9 +442,17 @@ export function EditEventModal({ editEvent, setEditEvent, picOptions, loadEvents
             </div>
           </div>
 
-          {/* Jadwal latihan sesi (only for misa besar) */}
-          {editEvent.is_misa_besar && (
+          {/* Sesi latihan dapat dijadwalkan jauh sebelum acara. */}
+          {(isMK || editEvent.is_misa_besar) && (
             <LatihanEditor eventId={editEvent.id} />
+          )}
+          {isMK && (
+            <div>
+              <label className="label" htmlFor="edit-min-sesi-latihan">Minimal sesi latihan yang harus dihadiri</label>
+              <input id="edit-min-sesi-latihan" type="number" min="1" step="1" className="input"
+                value={editEvent.min_sesi_latihan ?? 1}
+                onChange={e=>setEditEvent((v:any)=>({...v, min_sesi_latihan: Number(e.target.value)}))}/>
+            </div>
           )}
         </div>
         <div className="mb-5">

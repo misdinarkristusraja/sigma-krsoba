@@ -2,7 +2,7 @@ import React, { useState, useCallback } from 'react';
 import { supabase as supabaseTyped } from '../lib/supabase';
 const supabase = supabaseTyped as any;
 import { useAuth } from '../contexts/AuthContext';
-import { formatDate, hitungPoin, getWeekStartFromDate } from '../lib/utils';
+import { formatDate } from '../lib/utils';
 import { FileText, Download, RefreshCw, BarChart2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 
@@ -35,15 +35,31 @@ export default function LaporanPage() {
 
     if (!members?.length) { setLoading(false); return; }
 
+    async function loadEventRecap() {
+      const rows: any[] = [];
+      const pageSize = 1000;
+      for (let offset = 0; ; offset += pageSize) {
+        const { data: page, error } = await supabase.from('rekap_poin_acara')
+          .select('event_id, user_id, poin, kondisi, week_start, events!inner(tanggal_tugas)')
+          .gte('events.tanggal_tugas', dateFrom).lte('events.tanggal_tugas', dateTo)
+          .order('event_id').order('user_id').range(offset, offset + pageSize - 1);
+        if (error) return { data: null, error };
+        rows.push(...(page || []));
+        if (!page || page.length < pageSize) return { data: rows, error: null };
+      }
+    }
+
     // Load all data for the month
-    const [{ data: assigns }, { data: scans }, { data: swaps }, { data: events }] = await Promise.all([
+    const [{ data: assigns }, { data: scans }, { data: swaps }, { data: events }, { data: eventRecap, error: recapError }] = await Promise.all([
       supabase.from('assignments').select('id, user_id, event_id, events(tanggal_tugas, tanggal_latihan, tipe_event, is_draft, perayaan)'),
       supabase.from('scan_records').select('user_id, scan_type, timestamp, event_id')
         .gte('timestamp', dateFrom + 'T00:00:00').lte('timestamp', dateTo + 'T23:59:59'),
       supabase.from('swap_requests').select('requester_id, assignment_id, status'),
       supabase.from('events').select('id, perayaan, nama_event, tanggal_tugas, tanggal_latihan, tipe_event')
         .gte('tanggal_tugas', dateFrom).lte('tanggal_tugas', dateTo).neq('tipe_event','Misa_Harian'),
+      loadEventRecap(),
     ]);
+    if (recapError) { toast.error('Gagal memuat rekap acara: ' + recapError.message); setLoading(false); return; }
 
     // Build per-user stats
     const aMap: Record<string,any[]> = {}, sMap: Record<string,any[]> = {}, swMap: Record<string,any[]> = {};
@@ -62,39 +78,15 @@ export default function LaporanPage() {
       const latihanScans= (sMap[m.id]||[]).filter((s: any) => s.scan_type==='latihan' || s.scan_type==='walkin_latihan').length;
       const walkIns     = (sMap[m.id]||[]).filter((s: any) => s.scan_type?.includes('walkin')).length;
 
-      // Compute K1-K6 for this month
-      const weeks: Record<string,any> = {};
-      activeAssigns.forEach((a: any) => {
-        const tgl = a.tanggal_tugas || a.tanggal_latihan;
-        if (!tgl || tgl < dateFrom || tgl > dateTo) return;
-        const ws = getWeekStartFromDate(tgl); if (!ws) return;
-        if (!weeks[ws]) weeks[ws] = { is_dijadwalkan:false, is_hadir_tugas:false, is_hadir_latihan:false, is_walk_in:false };
-        weeks[ws].is_dijadwalkan = true;
-      });
-      const activeEventIds = new Set(activeAssigns.map((a: any)=>a.event_id).filter(Boolean));
-      (sMap[m.id]||[]).forEach((s: any) => {
-        const ds = s.timestamp?.split('T')[0]; if (!ds || ds < dateFrom || ds > dateTo) return;
-        const ws = getWeekStartFromDate(ds); if (!ws) return;
-        if (!weeks[ws]) weeks[ws] = { is_dijadwalkan:false, is_hadir_tugas:false, is_hadir_latihan:false, is_walk_in:false };
-        const t = s.scan_type;
-        if (t==='tugas'||t==='walkin_tugas')    weeks[ws].is_hadir_tugas=true;
-        if (t==='latihan'||t==='walkin_latihan') weeks[ws].is_hadir_latihan=true;
-        if (t?.includes('walkin') || (s.event_id && !activeEventIds.has(s.event_id))) weeks[ws].is_walk_in=true;
-      });
+      const eventRows = (eventRecap || []).filter((r: any) => r.user_id === m.id);
       const kCounts: Record<string,any> = {};
       ['K1','K2a','K2b','K3a','K3b','K3c','K4a','K4c','K6'].forEach((k: any) => { kCounts[k] = 0; });
       let totalPoin = 0;
-      Object.values(weeks).forEach((w: any) => {
-        const { poin, kondisi } = hitungPoin({
-          isDijadwalkan:  w.is_dijadwalkan,
-          isHadirTugas:   w.is_hadir_tugas,
-          isHadirLatihan: w.is_hadir_latihan,
-          isWalkIn:       w.is_walk_in,
-        });
-        if (kondisi) { kCounts[kondisi] = (kCounts[kondisi]||0) + 1; totalPoin += poin||0; }
+      eventRows.forEach((r: any) => {
+        if (r.kondisi) { kCounts[r.kondisi] = (kCounts[r.kondisi]||0) + 1; totalPoin += r.poin||0; }
       });
 
-      return { ...m, jadwalBulanIni, tugasScans, latihanScans, walkIns, totalPoin, kCounts, minggu: Object.keys(weeks).length };
+      return { ...m, jadwalBulanIni, tugasScans, latihanScans, walkIns, totalPoin, kCounts, minggu: new Set(eventRows.map((r: any) => r.week_start)).size };
     });
 
     // Summary stats

@@ -350,7 +350,7 @@ export default function DashboardPage() {
           icon={<Zap size={20} className="text-green-500" />}
           label="Poin Minggu Ini"
           value={loadingStats ? null : (stats.thisWeek?.poin ?? 0)}
-          sub={stats.thisWeek?.kondisi ? `Kondisi ${stats.thisWeek.kondisi}` : 'Belum ada'}
+          sub={stats.thisWeek?.kondisi ? `Kondisi ${stats.thisWeek.kondisi}` : stats.thisWeek ? `${stats.thisWeek.eventCount} acara` : 'Belum ada'}
           color="bg-green-50"
           index={1}
         />
@@ -548,11 +548,11 @@ export default function DashboardPage() {
               </h2>
               <div className="space-y-1.5">
                 {stats.history.slice(0,5).map((r, i) => {
-                  const kl = KONDISI_LABELS[r.kondisi];
+                  const kl = r.kondisi ? KONDISI_LABELS[r.kondisi] : null;
                   return (
                     <div key={i} className="flex items-center justify-between text-xs">
                       <span className="text-gray-500">{formatDate(r.week_start, 'dd MMM')}</span>
-                      <span className={kl?.color || 'text-gray-400'}>{kl?.icon} {kl?.label || '—'}</span>
+                      <span className={kl?.color || 'text-gray-400'}>{kl?.icon} {kl?.label || `${r.eventCount} acara`}</span>
                       <span className={`font-bold ${r.poin > 0 ? 'text-green-600' : r.poin < 0 ? 'text-red-600' : 'text-gray-400'}`}>
                         {r.poin > 0 ? '+' : ''}{r.poin}
                       </span>

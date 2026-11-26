@@ -188,9 +188,9 @@ export function useAutoAssign(year: number, month: number, onDone: () => void) {
     const since30   = new Date(+now - 30*24*3600*1000).toISOString().split('T')[0];
     const todayStr  = now.toISOString().split('T')[0];
     const { data: recentRekap } = await supabase
-      .from('rekap_poin_mingguan')
-      .select('user_id, kondisi, poin')
-      .gte('week_start', since30).lte('week_start', todayStr);
+      .from('rekap_poin_acara')
+      .select('user_id, kondisi, poin, events!inner(tanggal_tugas)')
+      .gte('events.tanggal_tugas', since30).lte('events.tanggal_tugas', todayStr);
 
     // Priority delta applied to daysSince score (higher score = higher priority = scheduled sooner).
     // Hadir (K1-K3c): REDUCE score — person was recently active, lower their priority.

@@ -3,7 +3,8 @@ import { supabase as supabaseTyped } from '../lib/supabase';
 const supabase = supabaseTyped as any;
 import { generateICS, downloadICS } from '../lib/calendarExport';
 import { useAuth } from '../contexts/AuthContext';
-import { formatDate, downloadCSV, hitungPoin, getWeekStartFromDate, getWeekEndFromStart, toLocalISO, getWeekPeriod } from '../lib/utils';
+import { formatDate, downloadCSV, toLocalISO } from '../lib/utils';
+import { toEventRecapRow } from '../lib/eventRecap';
 import { BarChart2, Download, TrendingUp, Calendar, RefreshCw, Info, Search, CheckCircle2 } from 'lucide-react';
 import { usePagination } from '../hooks/usePagination';
 import { Pagination } from '../components/ui/Pagination';
@@ -71,118 +72,6 @@ function buildRawRekap({ assignments, scans, swaps, dateFrom, dateTo }: any) {
   return { jadwal, latihan, tugas, tukar, total: jadwal + latihan + tugas };
 }
 
-function buildRekap({ assignments, scans, swaps, penggantiSwaps, dateFrom, dateTo }: any) {
-  const replacedAssignmentIds = new Set(
-    (swaps || [])
-      .filter((sw: any) => sw.status === 'Replaced' && sw.assignment_id)
-      .map((sw: any) => sw.assignment_id)
-  );
-
-  const activeAssignmentEventIds = new Set();
-  const assignmentByEventId: Record<string,any> = {};
-
-  (assignments || []).forEach((a: any) => {
-    if (!a || !a.event_id) return;
-    if (a.assignment_id && replacedAssignmentIds.has(a.assignment_id)) return;
-    activeAssignmentEventIds.add(a.event_id);
-    assignmentByEventId[a.event_id] = a;
-  });
-
-  const penggantiWeeks = new Set<string>();
-  (penggantiSwaps || []).forEach((sw: any) => {
-    const tgl = sw.assignments?.events?.tanggal_tugas;
-    if (tgl) {
-      const ws = getWeekStartFromDate(tgl);
-      if (ws) penggantiWeeks.add(ws);
-    }
-  });
-
-  const weeks: Record<string,any> = {};
-
-  const mkWeek = (ws: any) => ({
-    week_start:          ws,
-    week_end:            getWeekEndFromStart(ws),
-    is_dijadwalkan:      false,
-    is_hadir_tugas:      false,
-    is_hadir_latihan:    false,
-    is_walk_in:          false,
-    is_swap_pengganti:   false,
-  });
-
-  const eventIdToWeekStart: Record<string, string> = {};
-  (assignments || []).forEach((a: any) => {
-    if (a?.event_id && a?.tanggal_tugas) {
-      const ws = getWeekStartFromDate(a.tanggal_tugas);
-      if (ws) eventIdToWeekStart[a.event_id] = ws;
-    }
-  });
-  (scans || []).forEach((s: any) => {
-    if (s?.event_id && s?.events?.tanggal_tugas && !eventIdToWeekStart[s.event_id]) {
-      const ws = getWeekStartFromDate(s.events.tanggal_tugas);
-      if (ws) eventIdToWeekStart[s.event_id] = ws;
-    }
-  });
-
-  Object.values(assignmentByEventId).forEach((a: any) => {
-    const tgl = a.tanggal_tugas || a.tanggal_latihan;
-    if (!tgl || typeof tgl !== 'string') return;
-    if (dateFrom && tgl < dateFrom) return;
-    if (dateTo   && tgl > dateTo)   return;
-    const ws = getWeekStartFromDate(tgl);
-    if (!ws) return;
-    if (!weeks[ws]) weeks[ws] = mkWeek(ws);
-    weeks[ws].is_dijadwalkan = true;
-  });
-
-  (scans || []).forEach((s: any) => {
-    if (!s || !s.timestamp) return;
-
-    const t = s.scan_type;
-    const isLatihan = t === 'latihan' || t === 'walkin_latihan';
-
-    const weekPeriod = getWeekPeriod(s.timestamp);
-    const wsFromTimestamp = weekPeriod.start;
-
-    if (dateFrom && wsFromTimestamp < dateFrom) return;
-    if (dateTo   && wsFromTimestamp > dateTo)   return;
-
-    const wsFromEvent = s.event_id ? eventIdToWeekStart[s.event_id] : null;
-    const ws = wsFromEvent || wsFromTimestamp;
-
-    if (!weeks[ws]) weeks[ws] = mkWeek(ws);
-
-    if (isLatihan) weeks[ws].is_hadir_latihan = true;
-    if (t === 'tugas'   || t === 'walkin_tugas')   weeks[ws].is_hadir_tugas   = true;
-
-    if (t === 'walkin_tugas' || t === 'walkin_latihan') {
-      weeks[ws].is_walk_in = true;
-    } else if (s.event_id && !activeAssignmentEventIds.has(s.event_id)) {
-      weeks[ws].is_walk_in = true;
-    } else if (!s.event_id && !weeks[ws].is_dijadwalkan) {
-      weeks[ws].is_walk_in = true;
-    }
-  });
-
-  penggantiWeeks.forEach(ws => {
-    if (!weeks[ws]) weeks[ws] = mkWeek(ws);
-    weeks[ws].is_swap_pengganti = true;
-  });
-
-  return Object.values(weeks)
-    .map((w: any) => {
-      const { kondisi } = hitungPoin({
-        isDijadwalkan:   w.is_dijadwalkan,
-        isHadirTugas:    w.is_hadir_tugas,
-        isHadirLatihan:  w.is_hadir_latihan,
-        isWalkIn:        w.is_walk_in,
-        isSwapPengganti: w.is_swap_pengganti,
-      });
-      return { ...w, kondisi };
-    })
-    .filter((w: any) => w.kondisi !== null)
-    .sort((a: any, b: any) => b.week_start.localeCompare(a.week_start));
-}
-
 export default function RecapPage() {
   const { profile, isPengurus } = useAuth();
 
@@ -245,7 +134,7 @@ export default function RecapPage() {
     if (!uid) return;
     setLoading(true);
 
-    const [{ data: assigns }, { data: scans }, { data: swapsData }, { data: userProfile }, { data: penggantiSwaps }]: any[] = await Promise.all([
+    const [{ data: assigns }, { data: scans }, { data: swapsData }, { data: userProfile }, { data: penggantiSwaps }, { data: eventRows, error: recapError }]: any[] = await Promise.all([
       supabase.from('assignments')
         .select('id, event_id, events(tanggal_tugas, tanggal_latihan, tipe_event, is_draft)')
         .eq('user_id', uid),
@@ -261,7 +150,13 @@ export default function RecapPage() {
         .select('id, status, assignments(events(tanggal_tugas))')
         .eq('pengganti_id', uid)
         .eq('status', 'Replaced'),
+      supabase.from('rekap_poin_acara').select('*, events(nama_event, perayaan, tanggal_tugas)').eq('user_id', uid).order('week_start', { ascending: false }),
     ]);
+    if (recapError) {
+      import('react-hot-toast').then(({default:t}) => t.error('Gagal memuat rekap acara: ' + recapError.message));
+      setLoading(false);
+      return;
+    }
 
     const userRole = userProfile?.role || '';
     const isStaff  = ['Administrator','Pengurus','Pelatih'].includes(userRole);
@@ -275,23 +170,23 @@ export default function RecapPage() {
         tanggal_latihan:a.events.tanggal_latihan,
       }));
 
-    const rekap  = isStaff ? [] : buildRekap({
-      assignments:     filteredAssigns,
-      scans:           scans || [],
-      swaps:           swapsData || [],
-      penggantiSwaps:  penggantiSwaps || [],
-      dateFrom,
-      dateTo,
-    });
+    const rekap = isStaff ? [] : (eventRows || []).map(toEventRecapRow)
+      .filter((r: any) => r.event_date && (!dateFrom || r.event_date >= dateFrom) && (!dateTo || r.event_date <= dateTo));
     const harian = buildRekapHarian(scans || [], dateFrom, dateTo);
 
-    const raw = buildRawRekap({
+    const rawHistory = buildRawRekap({
       assignments: filteredAssigns,
       scans:       scans || [],
       swaps:       swapsData || [],
       dateFrom,
       dateTo,
     });
+    const raw = {
+      ...rawHistory,
+      jadwal: rekap.filter((r: any) => r.is_dijadwalkan).length,
+      latihan: rekap.filter((r: any) => r.is_hadir_latihan).length,
+      tugas: rekap.filter((r: any) => r.is_hadir_tugas).length,
+    };
     if (isStaff) { setLoading(false); return; }
 
     setRekap(rekap);
@@ -319,7 +214,8 @@ export default function RecapPage() {
       let from = 0;
       while (true) {
         const { data, error } = await query(table).range(from, from + LIMIT - 1);
-        if (error || !data?.length) break;
+        if (error) throw error;
+        if (!data?.length) break;
         rows.push(...data);
         if (data.length < LIMIT) break;
         from += LIMIT;
@@ -327,41 +223,19 @@ export default function RecapPage() {
       return rows;
     }
 
-    const [allAssigns, allScans, allSwaps, allPenggantiSwaps] = await Promise.all([
-      fetchAll('assignments', (t: any) => supabase.from(t)
-        .select('id, user_id, event_id, events(tanggal_tugas, tanggal_latihan, tipe_event, is_draft)')
-        .order('id')),
-      fetchAll('scan_records', (t: any) => supabase.from(t)
-        .select('user_id, scan_type, timestamp, is_walk_in, event_id, events(tanggal_tugas)')
-        .order('timestamp', { ascending: false })),
-      fetchAll('swap_requests', (t: any) => supabase.from(t)
-        .select('requester_id, assignment_id, status')
-        .order('id')),
-      fetchAll('swap_requests', (t: any) => supabase.from(t)
-        .select('pengganti_id, assignments(events(tanggal_tugas))')
-        .eq('status', 'Replaced')
-        .not('pengganti_id', 'is', null)
-        .order('id')),
-    ]);
-
-    const aMap: Record<string,any[]> = {}, sMap: Record<string,any[]> = {};
-    const swapMap: Record<string,any[]> = {};
-    const penggantiMap: Record<string,any[]> = {};
-    members.forEach((m: any) => { aMap[m.id] = []; sMap[m.id] = []; swapMap[m.id] = []; penggantiMap[m.id] = []; });
-    (allSwaps||[]).forEach((sw: any) => { if (swapMap[sw.requester_id]) swapMap[sw.requester_id].push(sw); });
-    (allPenggantiSwaps||[]).forEach((sw: any) => { if (penggantiMap[sw.pengganti_id]) penggantiMap[sw.pengganti_id].push(sw); });
-    (allAssigns||[]).filter((a: any)=>a.events && !a.events.is_draft && a.events.tipe_event !== 'Misa_Harian').forEach((a: any) => {
-      if (aMap[a.user_id]) aMap[a.user_id].push({
-        event_id:        a.event_id,
-        assignment_id:   a.id,
-        tanggal_tugas:   a.events.tanggal_tugas,
-        tanggal_latihan: a.events.tanggal_latihan,
-      });
-    });
-    (allScans||[]).forEach((s: any) => { if (sMap[s.user_id]) sMap[s.user_id].push(s); });
+    let allRows: any[];
+    try {
+      allRows = await fetchAll('rekap_poin_acara', (t: any) => supabase.from(t)
+        .select('*, events(nama_event, perayaan, tanggal_tugas)').order('event_id').order('user_id'));
+    } catch (error: any) {
+      import('react-hot-toast').then(({default:t}) => t.error('Gagal memuat rekap acara: ' + error.message));
+      setAllLoad(false);
+      return;
+    }
 
     const result = members.map((m: any) => {
-      const rows  = buildRekap({ assignments: aMap[m.id], scans: sMap[m.id], swaps: swapMap[m.id] || [], penggantiSwaps: penggantiMap[m.id] || [], dateFrom, dateTo });
+      const rows = allRows.filter((r: any) => r.user_id === m.id).map(toEventRecapRow)
+        .filter((r: any) => r.event_date && (!dateFrom || r.event_date >= dateFrom) && (!dateTo || r.event_date <= dateTo));
       const k6    = rows.filter((r: any) => r.kondisi === 'K6').length;
       const hadir = rows.filter((r: any) => r.is_hadir_tugas || r.is_hadir_latihan).length;
       const kCounts: Record<string,any> = {};
@@ -594,14 +468,14 @@ export default function RecapPage() {
               {/* Tabel detail */}
               <div className="card overflow-hidden p-0">
                 <div className="px-4 py-3 border-b border-gray-100 flex items-center justify-between">
-                  <h3 className="font-semibold text-gray-700">Riwayat Kehadiran Pekanan</h3>
-                  <span className="text-xs text-gray-400">{rekapMinggu.length} minggu</span>
+                  <h3 className="font-semibold text-gray-700">Riwayat Kehadiran per Acara</h3>
+                  <span className="text-xs text-gray-400">{rekapMinggu.length} acara</span>
                 </div>
                 <div className="overflow-x-auto">
                   <table className="tbl">
                     <thead>
                       <tr>
-                        <th>Periode Pekan</th>
+                        <th>Acara dan tanggal tugas</th>
                         <th>Kategori K</th>
                         <th>Keterangan Status</th>
                         <th>Dijadwalkan</th>
@@ -617,11 +491,11 @@ export default function RecapPage() {
                         return (
                           <tr key={i}>
                             <td className="text-xs text-gray-500 whitespace-nowrap">
-                              {formatDate(r.week_start,'dd MMM')} – {formatDate(r.week_end,'dd MMM')}
+                              {r.event_name} · {formatDate(r.event_date,'dd MMM yyyy')}
                             </td>
                             <td>
                               <span className="font-mono text-xs font-bold bg-gray-100 text-gray-800 px-2 py-0.5 rounded border">
-                                {r.kondisi}
+                                {r.kondisi || 'Menunggu penutupan'}
                               </span>
                             </td>
                             <td>
@@ -640,7 +514,7 @@ export default function RecapPage() {
                 </div>
                 {rekapMinggu.length > 0 && (
                   <div className="px-4">
-                    <Pagination {...pgRekap} onPage={pgRekap.goTo} label="minggu" />
+                    <Pagination {...pgRekap} onPage={pgRekap.goTo} label="acara" />
                   </div>
                 )}
               </div>
@@ -676,7 +550,7 @@ export default function RecapPage() {
                   <th title="Partisipasi Latihan">K4a</th>
                   <th title="Latihan Mandiri">K4c</th>
                   <th title="Absen Tanpa Keterangan" className="text-red-600 font-bold">K6 (Absen)</th>
-                  <th>Minggu</th>
+                  <th>Acara</th>
                 </tr>
               </thead>
               <tbody>

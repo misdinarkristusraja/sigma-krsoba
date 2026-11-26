@@ -186,57 +186,20 @@ export default function ScanLatihanPage() {
       return;
     }
 
-    // Cek apakah sudah hadir di sesi ini
-    const { data: existing } = await supabase
-      .from('event_latihan_attendance')
-      .select('id, marked_at')
-      .eq('latihan_id', currentSesi.id)
-      .eq('user_id', member.id)
-      .maybeSingle();
-
-    if (existing) {
+    const { data: result, error } = await supabase.rpc('record_latihan_scan', {
+      p_event_id: currentEvent.id,
+      p_latihan_id: currentSesi.id,
+      p_user_id: member.id,
+      p_raw_qr: raw || null,
+    });
+    if (error || !result?.ok) {
+      const duplicate = result?.error === 'ALREADY_RECORDED';
       showResult({
-        status: 'warning',
-        message: `${member.nama_panggilan} sudah dicatat hadir di sesi ini.`,
+        status: duplicate ? 'warning' : 'error',
+        message: duplicate ? `${member.nama_panggilan} sudah dicatat hadir di sesi ini.` : 'Gagal menyimpan presensi latihan.',
         member,
       });
       return;
-    }
-
-    // Catat attendance
-    const { error: attErr } = await supabase.from('event_latihan_attendance').upsert({
-      latihan_id:    currentSesi.id,
-      user_id:       member.id,
-      hadir:         true,
-      marked_by:     profile?.id,
-      marked_at:     new Date().toISOString(),
-    }, { onConflict: 'latihan_id,user_id' });
-
-    if (attErr) {
-      showResult({ status: 'error', message: 'Gagal simpan attendance: ' + attErr.message });
-      return;
-    }
-
-    // Catat scan_record
-    const { data: scanRec } = await supabase.from('scan_records').insert({
-      user_id:         member.id,
-      event_id:        currentEvent.id,
-      scanner_user_id: profile?.id,
-      scan_type:       'latihan',
-      is_walk_in:      false,
-      timestamp:       new Date().toISOString(),
-      qr_version:      'new',
-      raw_qr_value:    raw || null,
-      is_anomaly:      false,
-      latihan_id:      currentSesi.id,
-    }).select('id').single();
-
-    // Update scan_record_id di attendance
-    if (scanRec?.id) {
-      await supabase.from('event_latihan_attendance')
-        .update({ scan_record_id: scanRec.id })
-        .eq('latihan_id', currentSesi.id)
-        .eq('user_id', member.id);
     }
 
     showResult({

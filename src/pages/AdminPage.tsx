@@ -646,7 +646,7 @@ export default function AdminPage() {
   }
 
   async function recalculateRekap() {
-    if (!confirm('Hitung ulang semua rekap poin dari data scan? Proses ini bisa memakan waktu beberapa detik.')) return;
+    if (!confirm('Hitung ulang rekap per acara dari penugasan dan presensi yang terhubung? Scan lama tanpa acara perlu diperiksa terpisah.')) return;
     setRecalcRunning(true);
     setRecalcResult(null);
     const { data, error } = await supabase.rpc('admin_recalc_rekap');
@@ -655,7 +655,8 @@ export default function AdminPage() {
     if (!data?.ok) { toast.error(data?.error || 'Gagal'); return; }
     const processed = Number(data?.processed ?? 0);
     setRecalcResult({ processed });
-    toast.success(`Rekap dihitung ulang — ${processed} minggu diproses`);
+    toast.success(`Rekap dihitung ulang — ${processed} hasil acara diproses`);
+    if (Number(data?.unlinked_scans) > 0) toast(`${data.unlinked_scans} scan belum memiliki acara atau sesi yang pasti dan perlu diperiksa.`);
   }
 
   async function exportUserData() {

@@ -1,10 +1,15 @@
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '@/lib/supabase';
+import { aggregateWeeklyPoints } from '@/lib/eventRecap';
+import { getWeekStartFromDate } from '@/lib/utils';
+import { jakartaDate } from '@/lib/jakartaDate';
+import toast from 'react-hot-toast';
 
 interface WeeklyRecord {
   poin: number;
-  kondisi: string;
+  kondisi: string | null;
   week_start: string;
+  eventCount: number;
 }
 
 interface MemberStats {
@@ -20,23 +25,28 @@ export function useMemberStats(userId?: string) {
   const load = useCallback(async () => {
     if (!userId) return;
     setLoading(true);
-    const [{ data: allRows }, { data: recentRows }, { data: bonusRows }] = await Promise.all([
-      supabase.from('rekap_poin_mingguan').select('poin').eq('user_id', userId),
-      supabase
-        .from('rekap_poin_mingguan')
-        .select('poin, kondisi, week_start')
-        .eq('user_id', userId)
-        .order('week_start', { ascending: false })
-        .limit(8),
-      supabase.from('poin_bonus').select('poin').eq('user_id', userId),
-    ]);
-
-    if (recentRows) {
-      const weeklyTotal = (allRows   || []).reduce((s: number, r: any) => s + (r.poin || 0), 0);
-      const bonusTotal  = (bonusRows || []).reduce((s: number, r: any) => s + (r.poin || 0), 0);
-      setData({ totalPoin: weeklyTotal + bonusTotal, thisWeek: recentRows[0] || null, history: recentRows });
+    try {
+      const rows: any[] = [];
+      const pageSize = 1000;
+      for (let offset = 0; ; offset += pageSize) {
+        const { data: page, error } = await supabase.from('rekap_poin_acara')
+          .select('poin, kondisi, week_start').eq('user_id', userId)
+          .order('week_start', { ascending: false }).order('event_id').range(offset, offset + pageSize - 1);
+        if (error) throw error;
+        rows.push(...(page || []));
+        if (!page || page.length < pageSize) break;
+      }
+      const { data: bonusRows, error } = await supabase.from('poin_bonus').select('poin').eq('user_id', userId);
+      if (error) throw error;
+      const weeks = aggregateWeeklyPoints(rows);
+      const bonusTotal = (bonusRows || []).reduce((s: number, r: any) => s + (r.poin || 0), 0);
+      const currentWeek = getWeekStartFromDate(jakartaDate(new Date()));
+      setData({ totalPoin: weeks.reduce((s, r) => s + r.poin, 0) + bonusTotal, thisWeek: weeks.find(r => r.week_start === currentWeek) || null, history: weeks.slice(0, 8) });
+    } catch {
+      toast.error('Gagal memuat statistik poin.');
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
   }, [userId]);
 
   useEffect(() => { load(); }, [load]);

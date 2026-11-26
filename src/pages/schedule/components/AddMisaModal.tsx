@@ -94,6 +94,15 @@ export function AddMisaModal({ showAddMisa, setShowAddMisa, addMisaForm, setAddM
               )}
             </div>
 
+            {!isMR && (
+              <div>
+                <label className="label" htmlFor="add-min-sesi-latihan">Minimal sesi latihan yang harus dihadiri</label>
+                <input id="add-min-sesi-latihan" type="number" min="1" step="1" className="input"
+                  value={addMisaForm.min_sesi_latihan}
+                  onChange={e => setAddMisaForm((f: any) => ({ ...f, min_sesi_latihan: Number(e.target.value) }))} />
+              </div>
+            )}
+
             {/* Tanpa latihan toggle — hanya untuk Misa Khusus Biasa */}
             {isBiasa && (
               <div

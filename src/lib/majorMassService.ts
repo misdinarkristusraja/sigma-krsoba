@@ -5,6 +5,7 @@ import {
   MajorMassAllocationResult,
 } from '@/types/majorMass';
 import { calculateMemberScore, isSeniorMember } from './majorMassEngine';
+import { fetchAllPages } from './pagination';
 
 /**
  * Fetches active members pool and aggregates K-score data within evaluation range.
@@ -24,24 +25,19 @@ export async function fetchMajorMassPoolAndScores(
   if (userError) throw userError;
   if (!users || users.length === 0) return [];
 
-  // 2. Fetch rekap_poin_mingguan within evaluation range
-  const { data: rekapData, error: rekapError } = await supabase
-    .from('rekap_poin_mingguan')
-    .select('user_id, poin, kondisi')
-    .gte('week_start', rules.evalStartDate)
-    .lte('week_start', rules.evalEndDate);
-
-  if (rekapError) throw rekapError;
+  // Fetch event results by the actual date of the duty.
+  const rekapData = await fetchAllPages<any>((from, to) => supabase
+    .from('rekap_poin_acara').select('user_id, poin, kondisi, events!inner(tanggal_tugas)')
+    .gte('events.tanggal_tugas', rules.evalStartDate).lte('events.tanggal_tugas', rules.evalEndDate)
+    .order('event_id').order('user_id').range(from, to));
 
   // 3. Fetch scan records for duty attendance count
-  const { data: scanData, error: scanError } = await supabase
-    .from('scan_records')
-    .select('user_id, scan_type')
+  const scanData = await fetchAllPages<any>((from, to) => supabase
+    .from('scan_records').select('user_id, scan_type')
     .in('scan_type', ['tugas', 'walkin_tugas'])
-    .gte('timestamp', `${rules.evalStartDate}T00:00:00`)
-    .lte('timestamp', `${rules.evalEndDate}T23:59:59`);
-
-  if (scanError) throw scanError;
+    .gte('timestamp', `${rules.evalStartDate}T00:00:00+07:00`)
+    .lte('timestamp', `${rules.evalEndDate}T23:59:59.999+07:00`)
+    .order('id').range(from, to));
 
   // Aggregate per user
   const pointsMap: Record<string, number> = {};

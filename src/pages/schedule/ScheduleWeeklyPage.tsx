@@ -75,7 +75,7 @@ export default function ScheduleWeeklyPage() {
     tipe: 'Misa_Khusus_Biasa', tanggal_tugas: '', tanggal_latihan: '',
     perayaan: '', warna_liturgi: 'Putih', jumlah_misa: 1,
     jumlah_petugas: 8, tanpa_latihan: false, auto_generate: false,
-    slot_schedule: [{ tanggal: '', jam: '07.00' }], is_misa_besar: false,
+    slot_schedule: [{ tanggal: '', jam: '07.00' }], is_misa_besar: false, min_sesi_latihan: 1,
   };
   const [addMisaForm, setAddMisaForm] = useState({ ...INIT_MISA_FORM });
 
@@ -189,13 +189,17 @@ export default function ScheduleWeeklyPage() {
     loadEvents();
   }
   async function saveEditEvent() {
+    if (editEvent.tipe_event !== 'Mingguan' && (!Number.isInteger(editEvent.min_sesi_latihan) || editEvent.min_sesi_latihan < 1)) {
+      throw new Error('Minimal sesi latihan harus berupa angka bulat minimal 1.');
+    }
     const { error } = await supabase.from('events').update({
       perayaan: editEvent.perayaan, nama_event: (editEvent.perayaan || '').toUpperCase(),
       warna_liturgi: editEvent.warna_liturgi, tanggal_latihan: editEvent.tanggal_latihan,
       draft_note: editEvent.draft_note,
       is_misa_besar: editEvent.is_misa_besar || false,
+      min_sesi_latihan: editEvent.tipe_event === 'Mingguan' ? 1 : editEvent.min_sesi_latihan,
     }).eq('id', editEvent.id);
-    if (error) { toast.error(error.message); return; }
+    if (error) throw error;
     // PIC saving is handled by EditEventModal via event_pics table
     setEditEvent(null);
     loadEvents();
@@ -203,6 +207,7 @@ export default function ScheduleWeeklyPage() {
   async function addMisaKhusus() {
     const f = addMisaForm;
     if (!f.tanggal_tugas || !f.perayaan) { toast.error('Tanggal dan nama perayaan wajib diisi'); return; }
+    if (!Number.isInteger(f.min_sesi_latihan) || f.min_sesi_latihan < 1) { toast.error('Minimal sesi latihan harus berupa angka bulat minimal 1.'); return; }
 
     const isMR     = f.tipe === 'Mingguan_HariRaya';
     const isBiasa  = f.tipe === 'Misa_Khusus_Biasa';
@@ -243,6 +248,7 @@ export default function ScheduleWeeklyPage() {
       gcatholic_fetched: false,
       draft_note:      draftNote,
       is_misa_besar:   f.is_misa_besar || false,
+      min_sesi_latihan: isMR ? 1 : f.min_sesi_latihan,
     }).select().single();
     if (error) { toast.error('Gagal tambah: ' + error.message); return; }
 

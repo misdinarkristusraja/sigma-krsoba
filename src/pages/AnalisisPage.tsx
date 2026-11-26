@@ -138,13 +138,13 @@ export default function AnalisisPage() {
         .in('role', ['Misdinar_Aktif', 'Misdinar_Retired'])
         .order('nama_panggilan'),
 
-      supabase.from('rekap_poin_mingguan')
-        .select('user_id, poin, kondisi, week_start')
-        .lte('week_start', todayStr)
+      supabase.from('rekap_poin_acara')
+        .select('user_id, poin, kondisi, week_start, events!inner(tanggal_tugas)')
+        .lte('events.tanggal_tugas', todayStr)
         .then(({ data, error }: any) => {
           if (error) return { data: [] };
           if (!dateFrom) return { data: data || [] };
-          return { data: (data || []).filter((r: any) => r.week_start >= dateFrom) };
+          return { data: (data || []).filter((r: any) => r.events?.tanggal_tugas >= dateFrom) };
         }),
 
       supabase.from('streaks')
@@ -214,11 +214,14 @@ export default function AnalisisPage() {
     (users as any[]).forEach(u => {
       rekapMap[u.id] = { totalPoin: 0, mingguCount: 0, kondisi: {}, hadir: 0, latihan: 0, walkin: 0, jadwal: 0, excused: 0 };
     });
+    const userWeeks: Record<string, Set<string>> = {};
     (rekapResult.data || []).forEach((r: any) => {
       const m = rekapMap[r.user_id];
       if (!m) return;
       m.totalPoin   += r.poin || 0;
-      m.mingguCount++;
+      if (!userWeeks[r.user_id]) userWeeks[r.user_id] = new Set();
+      userWeeks[r.user_id].add(r.week_start);
+      m.mingguCount = userWeeks[r.user_id].size;
       if (r.kondisi) m.kondisi[r.kondisi] = (m.kondisi[r.kondisi] || 0) + 1;
       // Hadir tugas
       if (['K1','K2a','K2b','K3a','K3b','K3c'].includes(r.kondisi)) m.hadir++;

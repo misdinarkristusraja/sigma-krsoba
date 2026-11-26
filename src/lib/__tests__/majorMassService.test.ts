@@ -33,11 +33,13 @@ describe('majorMassService', () => {
             in: vi.fn().mockResolvedValue({ data: mockUsers, error: null }),
           };
         }
-        if (table === 'rekap_poin_mingguan') {
+        if (table === 'rekap_poin_acara') {
           return {
             select: vi.fn().mockReturnThis(),
             gte: vi.fn().mockReturnThis(),
-            lte: vi.fn().mockResolvedValue({ data: mockRekap, error: null }),
+            lte: vi.fn().mockReturnThis(),
+            order: vi.fn().mockReturnThis(),
+            range: vi.fn().mockResolvedValue({ data: mockRekap, error: null }),
           };
         }
         if (table === 'scan_records') {
@@ -45,7 +47,9 @@ describe('majorMassService', () => {
             select: vi.fn().mockReturnThis(),
             in: vi.fn().mockReturnThis(),
             gte: vi.fn().mockReturnThis(),
-            lte: vi.fn().mockResolvedValue({ data: mockScans, error: null }),
+            lte: vi.fn().mockReturnThis(),
+            order: vi.fn().mockReturnThis(),
+            range: vi.fn().mockResolvedValue({ data: mockScans, error: null }),
           };
         }
         return {};

@@ -47,7 +47,7 @@ export default function StatistikPage() {
 
     // 2. Rekap poin mingguan semua
     const { data: rekap } = await supabase
-      .from('rekap_poin_mingguan')
+      .from('rekap_poin_acara')
       .select('user_id, kondisi, poin, week_start, is_dijadwalkan, is_hadir_tugas, is_hadir_latihan, is_walk_in');
 
     // 3. Assignments semua
@@ -85,7 +85,7 @@ export default function StatistikPage() {
       const kondisiCounts: Record<string,number> = { K1:0, K2a:0, K2b:0, K3a:0, K3b:0, K3c:0, K4a:0, K4c:0, K5:0, K6:0 };
       userRekap.forEach((r: any) => { if (kondisiCounts[r.kondisi] !== undefined) kondisiCounts[r.kondisi]++; });
 
-      const totalMinggu      = userRekap.length;
+      const totalMinggu      = new Set(userRekap.map((r: any) => r.week_start)).size;
       const dijadwalkan      = userRekap.filter((r: any) => r.is_dijadwalkan).length;
       const hadirTugas       = userRekap.filter((r: any) => r.is_hadir_tugas).length;
       const hadirLatihan     = userRekap.filter((r: any) => r.is_hadir_latihan).length;
@@ -111,7 +111,7 @@ export default function StatistikPage() {
         swapReplaced:   userSwaps.filter((s: any) => s.status === 'Replaced').length,
         swapPending:    userSwaps.filter((s: any) => ['Pending','Offered'].includes(s.status)).length,
         penggantiCount: penggantiOf.length,
-        pctDijadwalkan: dijadwalkan && totalMinggu ? Math.round(dijadwalkan / totalMinggu * 100) : 0,
+        pctDijadwalkan: dijadwalkan && userRekap.length ? Math.round(dijadwalkan / userRekap.length * 100) : 0,
         pctHadirTugas:  hadirTugas && dijadwalkan ? Math.round(hadirTugas / dijadwalkan * 100) : 0,
       };
     }

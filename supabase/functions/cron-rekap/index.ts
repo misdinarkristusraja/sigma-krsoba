@@ -24,9 +24,15 @@ serve(async (req) => {
   try {
     console.log('[cron-rekap] Starting rekap update...');
 
-    // 1. Update rekap poin mingguan & harian
-    const { error } = await supabase.rpc('update_rekap_poin');
-    if (error) throw error;
+    // Finalize event-based results; the legacy weekly calculation is no longer the source of points.
+    const { error: finalizeError } = await supabase.rpc('finalize_due_event_rekap');
+    if (finalizeError) throw finalizeError;
+
+    const todayWib = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+    const { error: suspensionError } = await supabase.from('users')
+      .update({ status: 'Active', suspended_until: null })
+      .eq('status', 'Suspended').lt('suspended_until', todayWib);
+    if (suspensionError) throw suspensionError;
 
     // 2. Expire swap requests past deadline
     const { error: swapErr } = await supabase
