@@ -22,6 +22,7 @@ CREATE POLICY bonus_read  ON poin_bonus FOR SELECT USING (auth.uid() IS NOT NULL
 CREATE POLICY bonus_write ON poin_bonus FOR ALL   USING (is_staff());
 
 -- Update get_leaderboard to include bonus poin in total
+DROP FUNCTION IF EXISTS public.get_leaderboard(DATE, DATE);
 CREATE OR REPLACE FUNCTION get_leaderboard(
   p_from DATE DEFAULT NULL,
   p_to   DATE DEFAULT NULL
@@ -64,4 +65,5 @@ BEGIN
 END;
 $func$;
 
+REVOKE EXECUTE ON FUNCTION get_leaderboard(DATE, DATE) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION get_leaderboard(DATE, DATE) TO authenticated;
