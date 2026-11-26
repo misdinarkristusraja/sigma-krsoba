@@ -6,17 +6,19 @@
 
 import { serve } from "https://deno.land/std@0.177.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { isAuthorizedCronRequest } from './authorization.ts';
 
 serve(async (req) => {
   // Auth check — hanya boleh dari Supabase service role
   const authHeader = req.headers.get('Authorization');
-  if (!authHeader?.startsWith('Bearer ')) {
+  const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+  if (!isAuthorizedCronRequest(authHeader, serviceRoleKey)) {
     return new Response('Unauthorized', { status: 401 });
   }
 
   const supabase = createClient(
     Deno.env.get('SUPABASE_URL')!,
-    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
+    serviceRoleKey!
   );
 
   try {
