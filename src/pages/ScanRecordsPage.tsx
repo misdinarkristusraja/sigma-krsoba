@@ -3,6 +3,7 @@ import { supabase as supabaseTyped } from '../lib/supabase';
 const supabase = supabaseTyped as any;
 import { useAuth } from '../contexts/AuthContext';
 import { formatWIB, downloadCSV } from '../lib/utils';
+import { jakartaLocalToISO, nextDate } from '../lib/jakartaDate';
 import toast from 'react-hot-toast';
 import { Search, Download, RefreshCw, AlertTriangle, CheckCircle, Filter, Edit2, Trash2, X, Save } from 'lucide-react';
 
@@ -32,7 +33,7 @@ export default function ScanRecordsPage() {
         .from('scan_records')
         .select(`
           id, scan_type, is_walk_in, walkin_reason, timestamp,
-          qr_version, is_anomaly, anomaly_reason,
+          qr_version, is_anomaly, anomaly_reason, anomaly_review_status,
           user:user_id(nickname, nama_panggilan, lingkungan),
           scanner:scanner_user_id(nickname, nama_panggilan),
           event:event_id(nama_event, perayaan)
@@ -49,8 +50,8 @@ export default function ScanRecordsPage() {
       if (filter.anomaly === 'yes') q = q.eq('is_anomaly', true);
       if (filter.anomaly === 'no')  q = q.eq('is_anomaly', false);
       if (filter.date) {
-        q = q.gte('timestamp', filter.date + 'T00:00:00')
-             .lte('timestamp', filter.date + 'T23:59:59');
+        q = q.gte('timestamp', jakartaLocalToISO(filter.date + 'T00:00'))
+             .lt('timestamp', jakartaLocalToISO(nextDate(filter.date) + 'T00:00'));
       }
 
       const { data, error, count } = await q;
@@ -59,10 +60,11 @@ export default function ScanRecordsPage() {
       setTotal(count || 0);
     } catch (err: any) {
       console.error('loadRecords:', err);
+      toast.error('Gagal memuat riwayat scan.');
     } finally {
       setLoading(false);
     }
-  }, [page, filter]);
+  }, [page, filter, profile?.id, isPengurus]);
 
   useEffect(() => { loadRecords(); }, [loadRecords]);
 
@@ -108,14 +110,26 @@ export default function ScanRecordsPage() {
     setEditSaving(true);
     const { error } = await supabase.from('scan_records').update({
       scan_type:      editRecord.scan_type,
-      is_anomaly:     editRecord.is_anomaly,
-      anomaly_reason: editRecord.anomaly_reason || null,
       walkin_reason:  editRecord.walkin_reason  || null,
       is_walk_in:     editRecord.scan_type?.includes('walkin'),
     }).eq('id', editRecord.id);
     if (error) { toast.error('Gagal: ' + error.message); }
     else       { toast.success('Scan record diperbarui'); setEditRecord(null); loadRecords(); }
     setEditSaving(false);
+  }
+
+  async function reviewAnomaly(record: any, decision: 'approved' | 'rejected') {
+    const reason = window.prompt(decision === 'approved' ? 'Alasan menyetujui presensi:' : 'Alasan menolak presensi:');
+    if (!reason?.trim()) return;
+    const { data, error } = await supabase.rpc('review_scan_anomaly', {
+      p_scan_id: record.id, p_decision: decision, p_reason: reason.trim(),
+    });
+    if (error || !data?.ok) {
+      toast.error('Gagal menyimpan keputusan pemeriksaan.');
+      return;
+    }
+    toast.success('Keputusan pemeriksaan disimpan.');
+    loadRecords();
   }
 
   async function deleteRecord(id: any, name: any) {
@@ -130,7 +144,7 @@ export default function ScanRecordsPage() {
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div>
           <h1 className="page-title">Riwayat Scan</h1>
-          <p className="page-subtitle">{total.toLocaleString('id')} total record{anomalyCount > 0 && ` · ${anomalyCount} anomali`}</p>
+          <p className="page-subtitle">{total.toLocaleString('id')} total record{anomalyCount > 0 && ` · ${anomalyCount} anomali di halaman ini`}</p>
         </div>
         <div className="flex gap-2">
           <button onClick={loadRecords} className="btn-ghost p-2" title="Refresh"><RefreshCw size={16} /></button>
@@ -143,7 +157,7 @@ export default function ScanRecordsPage() {
         <div className="bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800/60 rounded-xl p-3 flex items-center gap-2">
           <AlertTriangle size={16} className="text-red-600 dark:text-red-400 flex-shrink-0" />
           <p className="text-sm text-red-700 dark:text-red-300">
-            <strong>{anomalyCount} scan anomali</strong> ditemukan — checksum tidak cocok. Perlu dicek.
+            <strong>{anomalyCount} scan anomali</strong> pada halaman ini. Periksa alasan dan statusnya.
           </p>
           <button onClick={() => { setFilter(f => ({...f, anomaly: 'yes'})); setPage(0); }}
             className="ml-auto text-xs text-red-600 dark:text-red-400 underline">Lihat saja</button>
@@ -221,21 +235,28 @@ export default function ScanRecordsPage() {
                     </td>
                     <td>
                       {r.is_anomaly
-                        ? <span className="flex items-center gap-1 text-xs text-red-600"><AlertTriangle size={12} /> Anomali</span>
+                        ? <div className="text-xs text-red-600">
+                            <span className="flex items-center gap-1"><AlertTriangle size={12} /> {r.anomaly_review_status === 'approved' ? 'Disetujui' : r.anomaly_review_status === 'rejected' ? 'Ditolak' : 'Menunggu pemeriksaan'}</span>
+                            {r.anomaly_reason && <p className="mt-1">{r.anomaly_reason}</p>}
+                          </div>
                         : <span className="flex items-center gap-1 text-xs text-green-600"><CheckCircle size={12} /> OK</span>
                       }
                     </td>
                     {isPengurus && (
                       <td>
                         <div className="flex items-center gap-1">
-                          <button onClick={() => setEditRecord({ ...r })}
+                          {r.is_anomaly && <>
+                            <button onClick={() => reviewAnomaly(r, 'approved')} className="btn-ghost text-xs">Setujui</button>
+                            <button onClick={() => reviewAnomaly(r, 'rejected')} className="btn-ghost text-xs">Tolak</button>
+                          </>}
+                          {!r.is_anomaly && <button onClick={() => setEditRecord({ ...r })}
                             className="btn-ghost p-1 text-blue-500 hover:bg-blue-50" title="Edit scan record">
                             <Edit2 size={13}/>
-                          </button>
-                          <button onClick={() => deleteRecord(r.id, r.user?.nama_panggilan)}
+                          </button>}
+                          {!r.is_anomaly && <button onClick={() => deleteRecord(r.id, r.user?.nama_panggilan)}
                             className="btn-ghost p-1 text-red-400 hover:bg-red-50" title="Hapus">
                             <Trash2 size={13}/>
-                          </button>
+                          </button>}
                         </div>
                       </td>
                     )}
@@ -294,15 +315,14 @@ export default function ScanRecordsPage() {
               </div>
               <div className="flex items-center gap-3">
                 <label className="flex items-center gap-2 cursor-pointer">
-                  <input type="checkbox" checked={editRecord.is_anomaly}
-                    onChange={e => setEditRecord((r: any) => ({...r, is_anomaly: e.target.checked}))}/>
+                  <input type="checkbox" checked={editRecord.is_anomaly} disabled readOnly />
                   <span className="text-sm">Tandai sebagai anomali</span>
                 </label>
               </div>
               {editRecord.is_anomaly && (
                 <div>
                   <label className="label text-xs">Alasan Anomali</label>
-                  <input className="input" value={editRecord.anomaly_reason || ''}
+                  <input className="input" value={editRecord.anomaly_reason || ''} readOnly
                     placeholder="Misal: MyID tidak cocok, Scan di luar jadwal..."
                     onChange={e => setEditRecord((r: any) => ({...r, anomaly_reason: e.target.value}))}/>
                 </div>
