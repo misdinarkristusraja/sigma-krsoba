@@ -4,6 +4,8 @@ import { supabase as supabaseTyped } from '../lib/supabase';
 const supabase = supabaseTyped as any;
 import { useAuth } from '../contexts/AuthContext';
 import { parseQRValue } from '../lib/utils';
+import { scanIdentityMatches } from '../lib/scanIdentity';
+import { jakartaDate } from '../lib/jakartaDate';
 import {
   CheckCircle, XCircle, Camera, QrCode, Keyboard,
   User, ChevronDown, Loader2, CalendarDays, Star,
@@ -11,10 +13,6 @@ import {
 import toast from 'react-hot-toast';
 
 const AUTO_RETURN_SEC = 3;
-
-function toLocalISO(date: Date) {
-  return `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')}`;
-}
 
 export default function ScanLatihanPage() {
   const { profile, canScan } = useAuth();
@@ -72,7 +70,7 @@ export default function ScanLatihanPage() {
         .order('tanggal', { ascending: true });
       setLatihans(data || []);
       // Auto-pilih sesi hari ini kalau ada
-      const today = toLocalISO(new Date());
+      const today = jakartaDate(new Date());
       const today_sesi = (data || []).find((l: any) => l.tanggal === today);
       if (today_sesi) setSelectedSesi(today_sesi);
     })();
@@ -183,6 +181,10 @@ export default function ScanLatihanPage() {
     }
     if (member.is_suspended) {
       showResult({ status: 'error', message: `${member.nama_panggilan} sedang disuspend.` });
+      return;
+    }
+    if (!isManual && !scanIdentityMatches(parseQRValue(raw)?.myid || '', member.myid || '')) {
+      showResult({ status: 'error', message: 'MyID pada QR tidak cocok. Periksa kartu sebelum mencatat latihan.', member });
       return;
     }
 
@@ -317,7 +319,7 @@ export default function ScanLatihanPage() {
                             </span>
                             {l.lokasi && <span className="text-xs text-gray-500">{l.lokasi}</span>}
                             {l.catatan && <span className="text-xs text-gray-400 block">{l.catatan}</span>}
-                            {l.tanggal === toLocalISO(new Date()) && (
+                            {l.tanggal === jakartaDate(new Date()) && (
                               <span className="text-[10px] bg-green-100 text-green-700 font-bold px-1.5 py-0.5 rounded mt-0.5 inline-block">HARI INI</span>
                             )}
                           </span>
