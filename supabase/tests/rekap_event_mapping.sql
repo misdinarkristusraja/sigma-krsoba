@@ -41,13 +41,18 @@ DO $$ DECLARE result jsonb; score integer; week_count integer; BEGIN
   UPDATE public.events SET min_sesi_latihan=2 WHERE id='00000000-0000-0000-0000-000000000104';
   INSERT INTO public.event_latihan(id,event_id,tanggal) VALUES
   ('00000000-0000-0000-0000-000000000105','00000000-0000-0000-0000-000000000104','2026-06-01'),
-  ('00000000-0000-0000-0000-000000000106','00000000-0000-0000-0000-000000000104','2026-08-01');
+  ('00000000-0000-0000-0000-000000000106','00000000-0000-0000-0000-000000000104','2026-08-01'),
+  ('00000000-0000-0000-0000-000000000109','00000000-0000-0000-0000-000000000103','2026-08-02');
   INSERT INTO public.scan_records(user_id,event_id,scanner_user_id,scan_type,timestamp,latihan_id) VALUES
   ('00000000-0000-0000-0000-000000000101','00000000-0000-0000-0000-000000000104','00000000-0000-0000-0000-000000000102','latihan','2026-06-01 19:00:00+07','00000000-0000-0000-0000-000000000105');
   INSERT INTO public.scan_records(user_id,event_id,scanner_user_id,scan_type,timestamp) VALUES
   ('00000000-0000-0000-0000-000000000101','00000000-0000-0000-0000-000000000104','00000000-0000-0000-0000-000000000102','latihan','2026-06-01 19:05:00+07');
   result := public.calculate_event_rekap('00000000-0000-0000-0000-000000000104','00000000-0000-0000-0000-000000000101','2026-09-07 00:00:00+07');
   IF result->>'hadir_latihan' IS DISTINCT FROM 'false' OR result->>'sessions_attended' IS DISTINCT FROM '1' THEN RAISE EXCEPTION 'unidentified scan must not count as another session: %',result; END IF;
+  INSERT INTO public.scan_records(user_id,event_id,scanner_user_id,scan_type,timestamp,latihan_id) VALUES
+  ('00000000-0000-0000-0000-000000000101','00000000-0000-0000-0000-000000000104','00000000-0000-0000-0000-000000000102','latihan','2026-08-02 19:00:00+07','00000000-0000-0000-0000-000000000109');
+  result := public.calculate_event_rekap('00000000-0000-0000-0000-000000000104','00000000-0000-0000-0000-000000000101','2026-09-07 00:00:00+07');
+  IF result->>'sessions_attended' IS DISTINCT FROM '1' THEN RAISE EXCEPTION 'session from another event counted: %',result; END IF;
   INSERT INTO public.event_latihan_attendance(user_id,latihan_id,hadir,marked_by,marked_at) VALUES
   ('00000000-0000-0000-0000-000000000101','00000000-0000-0000-0000-000000000106',true,'00000000-0000-0000-0000-000000000102','2026-08-01 19:00:00+07');
   result := public.calculate_event_rekap('00000000-0000-0000-0000-000000000104','00000000-0000-0000-0000-000000000101','2026-09-07 00:00:00+07');
@@ -100,6 +105,6 @@ DO $$ DECLARE result jsonb; score integer; week_count integer; BEGIN
   IF result->>'ok' IS DISTINCT FROM 'true' OR (SELECT count(*) FROM public.rekap_poin_acara WHERE user_id='00000000-0000-0000-0000-000000000101') <> 2 THEN
     RAISE EXCEPTION 'admin recalculation did not rebuild event results: %',result;
   END IF;
-  IF (result->>'unlinked_scans')::integer < 1 THEN RAISE EXCEPTION 'ambiguous session scan must be reported: %',result; END IF;
+  IF (result->>'unlinked_scans')::integer < 2 THEN RAISE EXCEPTION 'ambiguous and mismatched session scans must be reported: %',result; END IF;
 END $$;
 ROLLBACK;
