@@ -8,20 +8,17 @@ export default defineConfig({
       '@': fileURLToPath(new URL('./src', import.meta.url)),
     },
   },
-  plugins: [
-    react(),
-    // PWA dinonaktifkan — service worker menyebabkan blank screen setelah deploy
-    // karena SW serve JS chunk lama yang tidak ada di server baru.
-    // Aktifkan kembali jika sudah ada strategi cache invalidation yang proper.
-  ],
+  plugins: [react()],
   build: {
-    rollupOptions: {
+    rolldownOptions: {
       output: {
-        manualChunks: {
-          'react-vendor':    ['react', 'react-dom', 'react-router-dom'],
-          'supabase-vendor': ['@supabase/supabase-js'],
-          'chart-vendor':    ['recharts'],
-          'export-vendor':   ['html-to-image', 'jspdf', 'qrcode'],
+        codeSplitting: {
+          groups: [
+            { name: 'react-vendor', test: /node_modules[\\/](react|react-dom|react-router-dom)[\\/]/ },
+            { name: 'supabase-vendor', test: /node_modules[\\/]@supabase[\\/]/ },
+            { name: 'chart-vendor', test: /node_modules[\\/]recharts[\\/]/ },
+            { name: 'export-vendor', test: /node_modules[\\/](html-to-image|jspdf|qrcode)[\\/]/ },
+          ],
         },
       },
     },
