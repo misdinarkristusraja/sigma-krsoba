@@ -88,6 +88,7 @@ export default function App() {
             <Route path="/login" element={<PublicRoute><LoginPage /></PublicRoute>} />
             <Route path="/register" element={<PublicRoute><RegisterPage /></PublicRoute>} />
             <Route path="/daftar" element={<PublicRoute><RegisterPage /></PublicRoute>} />
+            <Route path="/jadwal" element={<Navigate to="/jadwal-publik" replace />} />
             <Route path="/jadwal-publik" element={<PublicSchedule />} />
 
             {/* Protected routes wrapped in Layout */}
