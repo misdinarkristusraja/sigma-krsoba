@@ -105,7 +105,7 @@ export default function RecapPage() {
     if (!uid) return;
     const today = new Date().toISOString().split('T')[0];
     const { data: evData } = await supabase.from('events')
-      .select('id, perayaan, nama_event, tanggal_tugas, tanggal_latihan')
+      .select('id, perayaan, nama_event, tipe_event, draft_note, tanggal_tugas, tanggal_latihan, latihan_hari_alt, latihan_times, tanpa_latihan, event_latihan(id,tanggal,jam,lokasi)')
       .gte('tanggal_tugas', today)
       .eq('is_draft', false)
       .order('tanggal_tugas');
@@ -297,7 +297,7 @@ export default function RecapPage() {
         kondisi: r.kondisi, kondisi_label: KONDISI_INFO[r.kondisi]?.label,
         dijadwalkan: r.is_dijadwalkan?'Ya':'Tidak',
         hadir_tugas: r.is_hadir_tugas?'Ya':'Tidak',
-        hadir_latihan: r.is_hadir_latihan?'Ya':'Tidak',
+        hadir_latihan: r.sessions_required === 0 ? 'Tidak ada latihan' : r.is_hadir_latihan ? 'Ya' : 'Tidak',
         walk_in: r.is_walk_in?'Ya':'Tidak',
       })),
       ['minggu_mulai','minggu_selesai','kondisi','kondisi_label','dijadwalkan','hadir_tugas','hadir_latihan','walk_in']
@@ -505,7 +505,7 @@ export default function RecapPage() {
                             </td>
                             <td className="text-center">{r.is_dijadwalkan?'✓':'—'}</td>
                             <td className="text-center">{r.is_hadir_tugas?'✓':r.is_walk_in?'↑':'—'}</td>
-                            <td className="text-center">{r.is_hadir_latihan?'✓':'—'}</td>
+                            <td className="text-center">{r.sessions_required === 0 ? 'Tidak ada latihan' : r.is_hadir_latihan ? `✓ ${r.sessions_attended}/${r.sessions_required}` : `${r.sessions_attended}/${r.sessions_required}`}</td>
                           </tr>
                         );
                       })}

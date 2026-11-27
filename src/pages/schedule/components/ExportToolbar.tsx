@@ -6,6 +6,7 @@ import { supabase as supabaseTyped } from '@/lib/supabase';
 const supabase = supabaseTyped as any;
 import toast from 'react-hot-toast';
 import { effectiveDate, parseSlotScheduleUniversal } from '@/lib/swapUtils';
+import { trainingSessions } from '@/lib/trainingSessions';
 
 const SLOT_INFO: Record<number, { time: string; label: string; jam: string }> = {
   1: { time: 'Sabtu 17:30',  label: 'SABTU SORE',      jam: '17.30' },
@@ -139,19 +140,8 @@ function buildExportHTML(ev: any, assignments: any[], pelatihOptions: any[] = []
     .sort((a, b) => a.urutan - b.urutan)
     .map((p: any) => p.nama)
     .filter(Boolean);
-  // Jam latihan: dari latihan_times array atau latihan_notes
-  const latihanJam = (() => {
-    if (ev.latihan_times && ev.latihan_times.length) return ev.latihan_times.join(', ');
-    if (ev.latihan_notes && ev.latihan_notes.trim()) return ev.latihan_notes.trim();
-    return '';
-  })();
-  const latihanHari = ev.tanggal_latihan
-    ? (() => {
-        const dt = new Date(ev.tanggal_latihan);
-        const HARI = ['Minggu','Senin','Selasa','Rabu','Kamis','Jumat','Sabtu'];
-        return HARI[dt.getDay()];
-      })()
-    : 'Sabtu';
+  const latihanLabel = trainingSessions(ev).map(session =>
+    [formatDate(session.tanggal, 'dd MMM yyyy'), session.jam ? session.jam + ' WIB' : '', session.lokasi || ''].filter(Boolean).join(' · ')).join(' / ');
 
   // Footer: LATIHAN row — hanya tampil jika event punya latihan
   const latihanFooter = ev.tanpa_latihan ? '' : `
@@ -160,7 +150,7 @@ function buildExportHTML(ev: any, assignments: any[], pelatihOptions: any[] = []
         border:${BORDER_OUTER};border-top:${BORDER_SLOT};padding:10px 12px;text-align:center;
         font-family:${FONT};font-size:${FS_FTR};font-weight:bold;
         background:#fff;letter-spacing:0.5px;">
-        LATIHAN : ${latihanHari.toUpperCase()}${latihanJam ? ' (' + latihanJam + ')' : ''}
+        LATIHAN : ${escHtml(latihanLabel || 'Belum dijadwalkan')}
       </td>
     </tr>`;
 
@@ -179,7 +169,7 @@ function buildExportHTML(ev: any, assignments: any[], pelatihOptions: any[] = []
           background:#f0f7ff;width:${Math.floor(100/count)}%;">
           <div style="font-weight:bold;font-size:18px;">${nama}</div>
           ${hp ? `<div style="font-size:15px;color:#555;margin-top:3px;">${hp}</div>` : ''}
-          ${latihanJam ? `<div style="font-size:15px;color:#333;margin-top:4px;">Latihan: ${escHtml(latihanHari)} (${escHtml(latihanJam)})</div>` : ''}
+          ${latihanLabel ? `<div style="font-size:15px;color:#333;margin-top:4px;">Latihan: ${escHtml(latihanLabel)}</div>` : ''}
         </td>`;
     }).join('');
     const empties = Array(3 - pelatihNicks.length)
@@ -235,7 +225,7 @@ function buildWAText(ev: any): string {
   const nSlots = isMK ? (ev.jumlah_misa || 1) : 4;
   const bySlot: Record<number, any[]> = {};
   for (let s = 1; s <= nSlots; s++) bySlot[s] = asgn.filter((a: any) => a.slot_number === s);
-  const latihanJam = ev.latihan_times?.[0] || ev.latihan_notes || '';
+  const latihan = trainingSessions(ev);
 
   function slotPics(slot: number) {
     return ((ev.event_pics || []) as any[])
@@ -266,7 +256,7 @@ function buildWAText(ev: any): string {
     else names.forEach((n, i) => lines.push(`${i + 1}. ${n}`));
     lines.push('');
   }
-  if (latihanJam) lines.push(`🏃 LATIHAN : Sabtu (${latihanJam})`);
+  if (latihan.length) lines.push('🏃 PILIHAN LATIHAN', ...latihan.map(session => [formatDate(session.tanggal, 'dd MMM yyyy'), session.jam ? session.jam + ' WIB' : '', session.lokasi || ''].filter(Boolean).join(' · ')));
   return lines.join('\n');
 }
 
@@ -435,11 +425,8 @@ function buildCombinedHTML(eventsWithAssignments: Array<{ ev: any; assignments: 
       .sort((a: any, b: any) => a.urutan - b.urutan)
       .map((p: any) => p.nama)
       .filter(Boolean);
-    const latihanJam = ev.latihan_times?.length ? ev.latihan_times.join(', ')
-                     : ev.latihan_notes?.trim() || '';
-    const latihanHari = ev.tanggal_latihan
-      ? (() => { const dt = new Date(ev.tanggal_latihan); return ['Minggu','Senin','Selasa','Rabu','Kamis','Jumat','Sabtu'][dt.getDay()]; })()
-      : 'Sabtu';
+    const latihanLabel = trainingSessions(ev).map(session =>
+      [formatDate(session.tanggal, 'dd MMM yyyy'), session.jam ? session.jam + ' WIB' : '', session.lokasi || ''].filter(Boolean).join(' · ')).join(' / ');
 
     const pelatihStr = pelatihNicks.length
       ? ` | PELATIH: ${pelatihNicks.map(n => { const f = pelatihOptions.find(p => p.nickname === n); return escHtml((f?.nama_panggilan || n).toUpperCase()); }).join(', ')}`
@@ -453,7 +440,7 @@ function buildCombinedHTML(eventsWithAssignments: Array<{ ev: any; assignments: 
             padding:8px 12px;text-align:center;
             font-family:${FONT};font-size:${FS_FTR};font-weight:bold;
             background:#fff;letter-spacing:0.5px;">
-            LATIHAN : ${latihanHari.toUpperCase()}${latihanJam ? ' (' + latihanJam + ')' : ''}${pelatihStr}
+            LATIHAN : ${escHtml(latihanLabel || 'Belum dijadwalkan')}${pelatihStr}
           </td>
         </tr>`;
     }

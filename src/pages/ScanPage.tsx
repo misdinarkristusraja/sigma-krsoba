@@ -272,14 +272,14 @@ export default function ScanPage() {
 
     const { data: matchingEvents, error: eventError } = await supabase
       .from('events')
-      .select('id, nama_event, tipe_event, tanggal_tugas, tanggal_latihan, latihan_hari_alt, perayaan, draft_note, status_event, latihan_times, is_misa_besar, min_sesi_latihan')
+      .select('id, nama_event, tipe_event, tanggal_tugas, tanggal_latihan, latihan_hari_alt, perayaan, draft_note, status_event, latihan_times, is_misa_besar, min_sesi_latihan, event_latihan(id)')
       .or(`tanggal_tugas.eq.${today},tanggal_latihan.eq.${today},latihan_hari_alt.eq.${today},tanggal_tugas.eq.${tomorrow}`)
       .in('status_event', ['Akan_Datang','Berlangsung'])
       .not('is_draft', 'eq', true)
       .order('tanggal_tugas', { ascending: true });
 
     const { data: sessions, error: sessionError } = await supabase.from('event_latihan')
-      .select('id,event_id,jam,events!inner(id,nama_event,tipe_event,tanggal_tugas,tanggal_latihan,latihan_hari_alt,perayaan,draft_note,status_event,latihan_times,is_misa_besar,min_sesi_latihan,is_draft)')
+      .select('id,event_id,jam,events!inner(id,nama_event,tipe_event,tanggal_tugas,tanggal_latihan,latihan_hari_alt,perayaan,draft_note,status_event,latihan_times,is_misa_besar,min_sesi_latihan,is_draft,event_latihan(id))')
       .eq('tanggal', today).eq('events.is_draft', false).in('events.status_event', ['Akan_Datang','Berlangsung']);
     if (eventError || sessionError) { showResult({ status:'error', message:'Gagal memuat jadwal latihan.', member }); return; }
     const todayEvents: any[] = [...(matchingEvents || [])];
@@ -302,7 +302,20 @@ export default function ScanPage() {
     }
 
     // 5. Cek apakah ini window latihan (hari = tanggal_latihan salah satu event)
-    const latihanEvents = todayEvents.filter((ev: any) => ev.tanggal_latihan === today || ev.latihan_hari_alt === today || (sessions || []).some((session: any) => session.event_id === ev.id));
+    const latihanEvents = todayEvents.filter((ev: any) =>
+      (sessions || []).some((session: any) => session.event_id === ev.id)
+      || (!(ev.event_latihan || []).length && (ev.tanggal_latihan === today || ev.latihan_hari_alt === today)));
+    const legacyAlternative = latihanEvents.filter((ev: any) =>
+      !(ev.event_latihan || []).length && ev.latihan_hari_alt === today);
+    if (legacyAlternative.length) {
+      const { data: legacyAssignments, error: legacyError } = await supabase.from('assignments')
+        .select('event_id').eq('user_id', member.id).in('event_id', legacyAlternative.map((ev: any) => ev.id));
+      if (legacyError) { showResult({ status:'error', message:'Gagal memeriksa jadwal latihan lama.', member }); return; }
+      if (legacyAssignments?.length) {
+        showResult({ status:'error', message:'Jadwal latihan alternatif belum memiliki sesi dan jam tersendiri. Minta pengurus melengkapi sesi latihan sebelum scan.', member });
+        return;
+      }
+    }
     const isLatihanWindow = latihanEvents.some((ev: any) => {
       const eventSessions = (sessions || []).filter((session: any) => session.event_id === ev.id);
       return eventSessions.length

@@ -75,6 +75,18 @@ describe('Scheduling Slot & Date Logic', () => {
   });
 
   describe('calendarExport (generateICS)', () => {
+    it('exports each weekly training choice with its real time', () => {
+      const ics = generateICS([{ event_id: 'week', slot_number: 2, events: {
+        tanggal_tugas: '2026-09-06', tipe_event: 'Mingguan', perayaan: 'Misa',
+        event_latihan: [
+          { id: 'a', tanggal: '2026-09-04', jam: '19:00', lokasi: 'Gereja' },
+          { id: 'b', tanggal: '2026-09-05', jam: '08:00', lokasi: 'Aula' },
+        ],
+      } }] as any);
+      expect(ics).toContain('DTSTART;TZID=Asia/Jakarta:20260904T190000');
+      expect(ics).toContain('DTSTART;TZID=Asia/Jakarta:20260905T080000');
+      expect(ics).toContain('PILIHAN LATIHAN');
+    });
     it('exports Slot 1 on Saturday (H-1) at 17:30, not on Sunday', () => {
       const assignments = [
         {

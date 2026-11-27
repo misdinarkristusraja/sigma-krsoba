@@ -3,6 +3,8 @@ import { supabase as supabaseTyped } from '../../lib/supabase';
 const supabase = supabaseTyped as any;
 import { Send, Bell, Sparkles, CheckCircle2, Clock, Trash2, Megaphone, CalendarCheck, AlertTriangle } from 'lucide-react';
 import toast from 'react-hot-toast';
+import { jakartaDate, nextDate } from '../../lib/jakartaDate';
+import { trainingSessions } from '../../lib/trainingSessions';
 
 export default function NotificationAdminPage() {
   const [loading, setLoading]       = useState(false);
@@ -122,13 +124,19 @@ export default function NotificationAdminPage() {
   const handleTriggerAutomatedReminders = async () => {
     setLoading(true);
     try {
-      const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString().split('T')[0];
+      const tomorrow = nextDate(jakartaDate(new Date()));
 
-      // Fetch tomorrow's active events (valid columns: id, nama_event, perayaan, tanggal_tugas, tanggal_latihan)
+      const { data: sessions, error: sessionErr } = await supabase.from('event_latihan')
+        .select('event_id').eq('tanggal', tomorrow);
+      if (sessionErr) throw sessionErr;
+      const eventIds = [...new Set((sessions || []).map((session: any) => session.event_id))];
+      const eventFilter = [`tanggal_tugas.eq.${tomorrow}`, `tanggal_latihan.eq.${tomorrow}`, `latihan_hari_alt.eq.${tomorrow}`];
+      if (eventIds.length) eventFilter.push(`id.in.(${eventIds.join(',')})`);
       const { data: events, error: evErr } = await supabase
         .from('events')
-        .select('id, nama_event, perayaan, tanggal_tugas, tanggal_latihan')
-        .or(`tanggal_tugas.eq.${tomorrow},tanggal_latihan.eq.${tomorrow}`);
+        .select('id, nama_event, perayaan, tipe_event, tanggal_tugas, tanggal_latihan, latihan_hari_alt, latihan_times, tanpa_latihan, event_latihan(id,tanggal,jam,lokasi)')
+        .eq('is_draft', false)
+        .or(eventFilter.join(','));
 
       if (evErr) throw evErr;
 
@@ -150,20 +158,22 @@ export default function NotificationAdminPage() {
         if (!assigns || assigns.length === 0) continue;
 
         const isTugas   = ev.tanggal_tugas === tomorrow;
+        const tomorrowSessions = trainingSessions(ev).filter(session => session.tanggal === tomorrow);
+        if (!isTugas && !tomorrowSessions.length) continue;
         const eventName = ev.perayaan || ev.nama_event;
 
         const notifType = isTugas ? 'REMINDER_TUGAS' : 'REMINDER_LATIHAN';
         const notifTitle = isTugas ? `⏰ Pengingat H-1 Tugas Misa (${eventName})` : `🏋️ Pengingat H-1 Latihan (${eventName})`;
         const notifBody = isTugas
           ? `Besok (${tomorrow}) Anda bertugas di ${eventName}. Mohon persiapkan diri!`
-          : `Besok (${tomorrow}) ada Latihan untuk ${eventName}. Harap hadir tepat waktu!`;
+          : `Besok (${tomorrow}) ada latihan untuk ${eventName}. ${ev.tipe_event === 'Mingguan' ? 'Cukup hadir satu sesi pilihan. ' : ''}Lihat rincian pada Jadwal Saya.`;
 
         const rows = assigns.map((a: any) => ({
           user_id: a.user_id,
           tipe: notifType,
           judul: notifTitle,
           pesan: notifBody,
-          link_url: '/jadwal',
+          link_url: '/jadwal-saya',
           is_read: false,
         }));
 

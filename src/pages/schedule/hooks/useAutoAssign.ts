@@ -105,7 +105,6 @@ export function useAutoAssign(year: number, month: number, onDone: () => void) {
           nama_event:        eventName.toUpperCase(),
           tipe_event:        'Mingguan',
           tanggal_tugas:     wk.sunday,
-          tanggal_latihan:   wk.saturday,
           perayaan:          eventName,
           warna_liturgi:     warnaLiturgi,
           jumlah_misa:       4,

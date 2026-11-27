@@ -164,6 +164,14 @@ export default function ScheduleWeeklyPage() {
 
   // ── Event actions ──────────────────────────────────────────
   async function publishEvent(ev: any) {
+    if (!ev.tanpa_latihan) {
+      const count = ev.event_latihan?.length || 0;
+      const required = ev.tipe_event === 'Mingguan' ? 1 : (ev.min_sesi_latihan || 1);
+      if (count < required) {
+        toast.error(`Jadwal membutuhkan minimal ${required} sesi latihan. Buka Edit dan lengkapi tanggal serta jam sesi sebelum publish.`);
+        return;
+      }
+    }
     const pics = ev.event_pics || [];
     const nSlots = ev.tipe_event === 'Misa_Khusus' ? (ev.jumlah_misa || 1) : 4;
     const missingPIC = Array.from({ length: nSlots }, (_, i) => i + 1)
@@ -192,11 +200,20 @@ export default function ScheduleWeeklyPage() {
     if (editEvent.tipe_event !== 'Mingguan' && (!Number.isInteger(editEvent.min_sesi_latihan) || editEvent.min_sesi_latihan < 1)) {
       throw new Error('Minimal sesi latihan harus berupa angka bulat minimal 1.');
     }
+    if (!editEvent.is_draft && !editEvent.tanpa_latihan && editEvent.tipe_event !== 'Mingguan') {
+      const { count, error: countError } = await supabase.from('event_latihan')
+        .select('id', { count: 'exact', head: true }).eq('event_id', editEvent.id);
+      if (countError) throw countError;
+      if ((count || 0) < editEvent.min_sesi_latihan) {
+        throw new Error('Minimal sesi melebihi jumlah sesi yang tersedia.');
+      }
+    }
     const { error } = await supabase.from('events').update({
       perayaan: editEvent.perayaan, nama_event: (editEvent.perayaan || '').toUpperCase(),
-      warna_liturgi: editEvent.warna_liturgi, tanggal_latihan: editEvent.tanggal_latihan,
+      warna_liturgi: editEvent.warna_liturgi,
       draft_note: editEvent.draft_note,
       is_misa_besar: editEvent.is_misa_besar || false,
+      tanpa_latihan: !!editEvent.tanpa_latihan,
       min_sesi_latihan: editEvent.tipe_event === 'Mingguan' ? 1 : editEvent.min_sesi_latihan,
     }).eq('id', editEvent.id);
     if (error) throw error;
@@ -630,7 +647,16 @@ export default function ScheduleWeeklyPage() {
                     </div>
                   ))}
                 </div>
-                {ev.is_misa_besar ? (
+                {ev.tanpa_latihan ? (
+                  <p className="text-xs text-gray-500">Acara ini tidak memiliki latihan.</p>
+                ) : (ev.tipe_event === 'Mingguan' || ev.tipe_event === 'Misa_Khusus') ? (
+                  <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 text-xs text-amber-800">
+                    <p className="font-semibold">Pilihan sesi latihan · minimal {ev.tipe_event === 'Mingguan' ? 1 : (ev.min_sesi_latihan || 1)} sesi</p>
+                    {(ev.event_latihan || []).map((session: any) => <p key={session.id}>{formatDate(session.tanggal,'dd MMM yyyy')} · {session.jam} WIB{session.lokasi ? ` · ${session.lokasi}` : ''}</p>)}
+                    {!(ev.event_latihan || []).length && <p>Belum ada sesi terpisah. Periksa tanggal latihan lama di Edit Jadwal.</p>}
+                    <button type="button" onClick={() => setEditEvent({ ...ev })} className="underline mt-2">Kelola sesi latihan</button>
+                  </div>
+                ) : ev.is_misa_besar ? (
                   <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 text-xs text-amber-800">
                     <p className="font-semibold mb-1">🎓 Misa Besar — Jadwal Latihan dikelola di Edit Event</p>
                     <p className="text-amber-700">Klik <strong>Edit</strong> pada kartu jadwal → bagian Sesi Latihan untuk tambah/hapus sesi.</p>

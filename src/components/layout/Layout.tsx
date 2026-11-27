@@ -57,7 +57,7 @@ const NAV_GROUPS: NavGroup[] = [
     icon: ClipboardCheck,
     items: [
       { icon: QrCode,         label: 'Scan QR',         path: '/scan-qr',      roles: STAFF },
-      { icon: Star,           label: 'Latihan Khusus',  path: '/scan-latihan', roles: STAFF },
+      { icon: Star,           label: 'Scan Latihan',  path: '/scan-latihan', roles: STAFF },
       { icon: ClipboardCheck, label: 'Presensi Acara',  path: '/presensi',     roles: STAFF },
       { icon: ClipboardList,  label: 'Riwayat Scan',    path: '/riwayat-scan', roles: STAFF },
     ],

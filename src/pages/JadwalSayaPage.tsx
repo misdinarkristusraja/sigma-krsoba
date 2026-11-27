@@ -5,6 +5,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { Calendar, RefreshCw, ChevronDown, ChevronUp, ArrowLeftRight, X, AlertCircle, CheckCircle2 } from 'lucide-react';
 import { buildWALink } from '../lib/utils';
 import { effectiveDate, slotLabel } from '../lib/swapUtils';
+import { trainingSessions, type TrainingSession } from '../lib/trainingSessions';
 import toast from 'react-hot-toast';
 
 const WARNA_DOT: Record<string, string> = {
@@ -42,6 +43,9 @@ type Row = {
     tanggal_latihan: string | null;
     warna_liturgi: string;
     latihan_times: string[] | null;
+    latihan_hari_alt: string | null;
+    tanpa_latihan: boolean;
+    event_latihan: TrainingSession[] | null;
     event_pics: EventPicRow[] | null;
   } | null;
 };
@@ -80,8 +84,8 @@ export default function JadwalSayaPage() {
             id, slot_number,
             event:events(
               id, nama_event, perayaan, tipe_event,
-              tanggal_tugas, tanggal_latihan, warna_liturgi,
-              latihan_times,
+              tanggal_tugas, tanggal_latihan, latihan_hari_alt, tanpa_latihan, warna_liturgi,
+              latihan_times, event_latihan(id,tanggal,jam,lokasi),
               event_pics(slot, nama, hp, urutan)
             )
           `)
@@ -322,7 +326,7 @@ export default function JadwalSayaPage() {
                 const warna     = WARNA_DOT[ev.warna_liturgi] || 'bg-gray-100 text-gray-600';
                 const picName   = getPic(ev, row.slot_number);
                 const picHp     = getPicHp(ev, row.slot_number);
-                const jamLatihan = ev.latihan_times?.[0] || null;
+                const sessions = trainingSessions(ev);
                 const availEntry = avail[ev.id];
                 const isUnavail  = availEntry && !availEntry.available;
 
@@ -374,14 +378,12 @@ export default function JadwalSayaPage() {
 
                       {/* Latihan */}
                       <td className="px-4 py-3 whitespace-nowrap">
-                        {ev.tanggal_latihan ? (
+                        {sessions.length ? (
                           <div>
-                            <p className={`text-sm ${isPast ? 'text-gray-400' : 'text-gray-700'}`}>
-                              {formatTgl(ev.tanggal_latihan)}
-                            </p>
-                            {jamLatihan && (
-                              <p className="text-xs text-gray-400">{jamLatihan}</p>
-                            )}
+                            {sessions.map(session => <p key={session.id} className={`text-sm ${isPast ? 'text-gray-400' : 'text-gray-700'}`}>
+                              {formatTgl(session.tanggal)}{session.jam ? ` · ${session.jam} WIB` : ''}{session.lokasi ? ` · ${session.lokasi}` : ''}
+                            </p>)}
+                            {ev.tipe_event === 'Mingguan' && <p className="text-xs text-gray-500">Hadir satu sesi</p>}
                           </div>
                         ) : (
                           <span className="text-gray-300 text-xs italic">—</span>

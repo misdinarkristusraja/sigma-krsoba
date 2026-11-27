@@ -3,6 +3,7 @@ import { Edit2, Globe, Lock, Trash2, FileEdit, UserCheck } from 'lucide-react';
 import { formatDate, getLiturgyClass, getPicsForSlot } from '@/lib/utils';
 import { AssignmentMatrix } from './AssignmentMatrix';
 import { ExportToolbar } from './ExportToolbar';
+import { trainingSessions } from '@/lib/trainingSessions';
 
 interface EventCardProps {
   ev: any;
@@ -97,11 +98,10 @@ export function EventCard({ ev, vigili, picOptions, onEdit, onDelete, onPublish,
           <div className={`w-3 h-3 rounded-full flex-shrink-0 ${lc.dot}`}/>
           <div>
             <p className="font-bold text-gray-900">{ev.perayaan || ev.nama_event}</p>
-            <p className="text-xs text-gray-500">
-              {ev.tanggal_latihan
-                ? `${formatDate(ev.tanggal_latihan, 'dd MMM')} – ${formatDate(ev.tanggal_tugas, 'dd MMM yyyy')}`
-                : formatDate(ev.tanggal_tugas, 'dd MMM yyyy')}
-            </p>
+            <p className="text-xs text-gray-500">{formatDate(ev.tanggal_tugas, 'dd MMM yyyy')}</p>
+            {trainingSessions(ev).map(session => <p key={session.id} className="text-xs text-teal-700">
+              Latihan: {formatDate(session.tanggal, 'dd MMM yyyy')}{session.jam ? ` · ${session.jam} WIB` : ''}{session.lokasi ? ` · ${session.lokasi}` : ''}
+            </p>)}
           </div>
           {ev.is_draft
             ? <span className="badge-yellow text-xs flex items-center gap-1"><FileEdit size={10}/>Draft</span>

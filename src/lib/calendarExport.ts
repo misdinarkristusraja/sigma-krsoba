@@ -1,4 +1,5 @@
 import { effectiveDate, slotLabel as getSlotLabel } from './swapUtils';
+import { trainingSessions, type TrainingSession } from './trainingSessions';
 
 interface ICSEvent {
   start:       string;
@@ -13,7 +14,7 @@ interface ICSEventParams {
   description:    string;
   location?:      string;
   dtstart:        string;
-  dtend:          string;
+  dtend?:         string;
   alarm_minutes?: number;
 }
 
@@ -23,6 +24,10 @@ interface AssignmentForICS {
   events?: {
     tanggal_tugas?:    string;
     tanggal_latihan?:  string;
+    latihan_hari_alt?: string;
+    latihan_times?: string[];
+    tanpa_latihan?: boolean;
+    event_latihan?: TrainingSession[];
     perayaan?:         string;
     nama_event?:       string;
     draft_note?:       string;
@@ -77,7 +82,7 @@ function icsEvent({ uid, summary, description, location, dtstart, dtend, alarm_m
     `UID:${uid}`,
     `DTSTAMP:${new Date().toISOString().replace(/[-:]/g,'').split('.')[0]}Z`,
     `DTSTART;TZID=Asia/Jakarta:${dtstart}`,
-    `DTEND;TZID=Asia/Jakarta:${dtend}`,
+    dtend ? `DTEND;TZID=Asia/Jakarta:${dtend}` : '',
     `SUMMARY:${escapeICS(summary)}`,
     `DESCRIPTION:${escapeICS(description)}`,
     location ? `LOCATION:${escapeICS(location)}` : '',
@@ -92,6 +97,7 @@ function icsEvent({ uid, summary, description, location, dtstart, dtend, alarm_m
 
 export function generateICS(assignments: AssignmentForICS[], userName = ''): string {
   const events: string[] = [];
+  const trainingAdded = new Set<string>();
 
   assignments.forEach(a => {
     const ev       = a.events || {};
@@ -118,18 +124,18 @@ export function generateICS(assignments: AssignmentForICS[], userName = ''): str
       }));
     }
 
-    if (ev.tanggal_latihan) {
-      const dtstart = toICSDateTime(ev.tanggal_latihan, '08:00');
-      const dtend   = toICSDateTime(ev.tanggal_latihan, '10:00');
-
-      events.push(icsEvent({
-        uid:         `sigma-latihan-${a.event_id}-${Date.now()}`,
-        summary:     `🏋️ LATIHAN MISDINAR — ${name}`,
-        description: `Jadwal latihan sebelum tugas\nNama: ${userName}\nPerayaan: ${name}`,
-        location:    'Gereja Kristus Raja, Solo Baru',
-        dtstart, dtend,
-        alarm_minutes: 60,
-      }));
+    if (!trainingAdded.has(a.event_id)) {
+      trainingAdded.add(a.event_id);
+      trainingSessions(ev).filter(session => session.jam).forEach(session => {
+        events.push(icsEvent({
+          uid: `sigma-latihan-${a.event_id}-${session.id}`,
+          summary: `🏋️ PILIHAN LATIHAN — ${name}`,
+          description: `Latihan sebelum tugas.${ev.tipe_event === 'Mingguan' ? ' Cukup hadir satu sesi.' : ''}\nNama: ${userName}\nPerayaan: ${name}`,
+          location: session.lokasi || undefined,
+          dtstart: toICSDateTime(session.tanggal, session.jam!),
+          alarm_minutes: 60,
+        }));
+      });
     }
   });
 

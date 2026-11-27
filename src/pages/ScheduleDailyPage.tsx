@@ -4,6 +4,7 @@ const supabase = supabaseTyped as any;
 import { useAuth } from '../contexts/AuthContext';
 import { formatDate, getLiturgyClass, LITURGY_COLORS } from '../lib/utils';
 import { effectiveDate, parseSlotScheduleUniversal } from '../lib/swapUtils';
+import { trainingSessions } from '../lib/trainingSessions';
 import { getLiturgiByDate, getLiturgiByMonth, HARI_RAYA_NO_HARIAN, getFirstFriday, getSabtuImam } from '../lib/liturgiData2026';
 import { fetchGcatholicMonth, clearGcatholicCache } from '../lib/gcatholicUtils';
 import { LiturgyBadge } from '../components/ui/LiturgyBadge';
@@ -1614,8 +1615,6 @@ export function PublicSchedulePage({ internal = false }: { internal?: boolean })
       });
   }, []);
 
-  const HARI_PUB = ['Minggu','Senin','Selasa','Rabu','Kamis','Jumat','Sabtu'];
-
   function renderEventCard(ev: any) {
     const lc           = getLiturgyClass(ev.warna_liturgi);
     const isMK         = ev.tipe_event === 'Misa_Khusus';
@@ -1627,10 +1626,7 @@ export function PublicSchedulePage({ internal = false }: { internal?: boolean })
     const pelatihNicks = (ev.event_pelatih || [])
       .sort((a: any, b: any) => a.urutan - b.urutan)
       .map((p: any) => p.nama).filter(Boolean);
-    const latihanJam  = ev.latihan_times?.length ? ev.latihan_times[0] : (ev.latihan_notes?.trim() || '');
-    const latihanHari = ev.tanggal_latihan
-      ? HARI_PUB[new Date(ev.tanggal_latihan + 'T00:00:00').getDay()]
-      : 'Sabtu';
+    const sessions = trainingSessions(ev);
 
     const gridCls = nSlots <= 2 ? 'grid-cols-2'
                   : nSlots === 3 ? 'grid-cols-3'
@@ -1646,15 +1642,12 @@ export function PublicSchedulePage({ internal = false }: { internal?: boolean })
               <h3 className="font-bold text-gray-900 dark:text-white text-base">{ev.perayaan || ev.nama_event}</h3>
             </div>
             <p className="text-sm text-gray-500 dark:text-slate-400 mt-0.5 ml-[18px]">
-              {ev.tanggal_latihan
-                ? `${formatDate(ev.tanggal_latihan, 'dd MMM')} – ${formatDate(ev.tanggal_tugas, 'dd MMM yyyy')}`
-                : formatDate(ev.tanggal_tugas, 'EEEE, dd MMMM yyyy')}
+              {formatDate(ev.tanggal_tugas, 'EEEE, dd MMMM yyyy')}
             </p>
-            {ev.tanggal_latihan && !ev.tanpa_latihan && (
-              <p className="text-xs text-teal-600 dark:text-teal-400 mt-0.5 ml-[18px]">
-                🏃 Latihan: {latihanHari}{latihanJam ? ` (${latihanJam})` : ''}
-              </p>
-            )}
+            {sessions.length > 0 && <div className="text-xs text-teal-600 dark:text-teal-400 mt-1 ml-[18px]">
+              <p>Latihan{ev.tipe_event === 'Mingguan' ? ' · hadir satu sesi' : ''}</p>
+              {sessions.map(session => <p key={session.id}>{formatDate(session.tanggal, 'EEEE, dd MMM')}{session.jam ? ` · ${session.jam} WIB` : ''}{session.lokasi ? ` · ${session.lokasi}` : ''}</p>)}
+            </div>}
           </div>
           <LiturgyBadge warna={ev.warna_liturgi} className="flex-shrink-0"/>
         </div>

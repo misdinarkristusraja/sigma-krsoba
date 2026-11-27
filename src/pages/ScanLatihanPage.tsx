@@ -28,6 +28,7 @@ export default function ScanLatihanPage() {
   const [latihans,     setLatihans]     = useState<any[]>([]);
   const [selectedSesi, setSelectedSesi] = useState<any>(null);
   const [loadingSetup, setLoadingSetup] = useState(true);
+  const [loadingSessions, setLoadingSessions] = useState(false);
 
   const selectedEventRef = useRef<any>(null);
   const selectedSesiRef = useRef<any>(null);
@@ -48,11 +49,14 @@ export default function ScanLatihanPage() {
   useEffect(() => {
     (async () => {
       setLoadingSetup(true);
-      const { data } = await supabase.from('events')
+      const { data, error } = await supabase.from('events')
         .select('id, nama_event, perayaan, tanggal_tugas, tipe_event, is_draft')
-        .eq('is_misa_besar', true)
-        .order('tanggal_tugas', { ascending: false })
-        .limit(20);
+        .eq('is_draft', false)
+        .not('tipe_event', 'eq', 'Misa_Harian')
+        .in('status_event', ['Akan_Datang', 'Berlangsung'])
+        .order('tanggal_tugas', { ascending: true })
+        .limit(100);
+      if (error) toast.error('Gagal memuat acara: ' + error.message);
       setEvents(data || []);
       setLoadingSetup(false);
     })();
@@ -60,20 +64,26 @@ export default function ScanLatihanPage() {
 
   // ── Load sesi latihan saat event dipilih ─────────────────────
   useEffect(() => {
+    let cancelled = false;
     setLatihans([]);
     setSelectedSesi(null);
-    if (!selectedEvent) return;
+    if (!selectedEvent) { setLoadingSessions(false); return; }
+    setLoadingSessions(true);
     (async () => {
-      const { data } = await supabase.from('event_latihan')
+      const { data, error } = await supabase.from('event_latihan')
         .select('id, tanggal, jam, lokasi, catatan')
         .eq('event_id', selectedEvent.id)
         .order('tanggal', { ascending: true });
+      if (cancelled) return;
+      setLoadingSessions(false);
+      if (error) { toast.error('Gagal memuat sesi latihan: ' + error.message); return; }
       setLatihans(data || []);
       // Auto-pilih sesi hari ini kalau ada
       const today = jakartaDate(new Date());
-      const today_sesi = (data || []).find((l: any) => l.tanggal === today);
-      if (today_sesi) setSelectedSesi(today_sesi);
+      const todaySessions = (data || []).filter((l: any) => l.tanggal === today);
+      if (todaySessions.length === 1) setSelectedSesi(todaySessions[0]);
     })();
+    return () => { cancelled = true; };
   }, [selectedEvent?.id]);
 
   // ── Kamera ───────────────────────────────────────────────────
@@ -224,7 +234,7 @@ export default function ScanLatihanPage() {
   if (!canScan) {
     return (
       <div className="space-y-5">
-        <h1 className="page-title">Scan Latihan Misa Besar</h1>
+        <h1 className="page-title">Scan Latihan</h1>
         <div className="card text-center py-14">
           <XCircle size={48} className="mx-auto text-red-400 mb-4" />
           <p className="text-gray-600">Hanya Pelatih / Pengurus / Administrator yang bisa scan.</p>
@@ -237,9 +247,9 @@ export default function ScanLatihanPage() {
     <div className="space-y-5">
       <div>
         <h1 className="page-title flex items-center gap-2">
-          <Star size={22} className="text-yellow-500" /> Scan Latihan Misa Besar
+          <Star size={22} className="text-yellow-500" /> Scan Latihan
         </h1>
-        <p className="page-subtitle">Absensi latihan untuk HR Natal & Pekan Suci</p>
+        <p className="page-subtitle">Pilih acara dan sesi latihan sebelum mencatat kehadiran.</p>
       </div>
 
       {/* ── Setup: pilih event + sesi ── */}
@@ -255,15 +265,15 @@ export default function ScanLatihanPage() {
             </div>
           ) : events.length === 0 ? (
             <div className="text-sm text-gray-400 bg-gray-50 rounded-xl p-4 text-center">
-              Belum ada event Misa Besar yang dipublish.
+              Belum ada acara yang dipublikasikan.
               <br />
-              <span className="text-xs">Buat event dengan flag "Misa Besar" di Jadwal Mingguan.</span>
+              <span className="text-xs">Buat jadwal dan sesi latihan di Jadwal Mingguan.</span>
             </div>
           ) : (
             <>
               {/* Pilih Event */}
               <div>
-                <label className="label">Event Misa Besar</label>
+                <label className="label">Acara</label>
                 <div className="relative">
                   <select
                     className="input w-full pr-8"
@@ -288,7 +298,9 @@ export default function ScanLatihanPage() {
               {selectedEvent && (
                 <div>
                   <label className="label">Sesi Latihan</label>
-                  {latihans.length === 0 ? (
+                  {loadingSessions ? (
+                    <p className="text-sm text-gray-500">Memuat sesi latihan…</p>
+                  ) : latihans.length === 0 ? (
                     <div className="text-sm text-amber-700 bg-amber-50 rounded-xl p-3">
                       Event ini belum punya sesi latihan. Tambahkan di halaman Jadwal Mingguan.
                     </div>

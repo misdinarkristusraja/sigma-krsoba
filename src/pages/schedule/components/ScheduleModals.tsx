@@ -270,26 +270,44 @@ function PicSlotEditor({ slot, slotLabel, pics, setPics, picOptions }: {
 }
 
 // ── Jadwal Latihan Editor (untuk Misa Besar) ─────────────────────────────────
-function LatihanEditor({ eventId }: { eventId: string }) {
+function LatihanEditor({ eventId, weekly, legacyDate, legacyAlternative, onSaved }: {
+  eventId: string; weekly: boolean; legacyDate?: string | null; legacyAlternative?: string | null; onSaved: () => void;
+}) {
   const [rows,    setRows]    = useState<any[]>([]);
   const [loaded,  setLoaded]  = useState(false);
   const [saving,  setSaving]  = useState(false);
+  const [loadError, setLoadError] = useState(false);
+  const [expected, setExpected] = useState<any[]>([]);
+
+  function rememberSessions(data: any[]) {
+    setExpected([...data].sort((a, b) => a.id.localeCompare(b.id)).map(row => ({
+      id: row.id, tanggal: row.tanggal, jam: row.jam, lokasi: row.lokasi, catatan: row.catatan,
+    })));
+    setRows(data.map(row => ({ ...row, jam: row.jam?.replace('.', ':') || '' })));
+  }
 
   React.useEffect(() => {
     if (!eventId) return;
     setLoaded(false);
+    setLoadError(false);
     supabase.from('event_latihan')
       .select('id, tanggal, jam, lokasi, catatan')
       .eq('event_id', eventId)
       .order('tanggal')
-      .then(({ data }: { data: any[] | null }) => {
-        setRows(data || []);
+      .then(({ data, error }: { data: any[] | null; error: any }) => {
+        if (error) {
+          setLoadError(true);
+          setLoaded(true);
+          toast.error('Gagal memuat sesi latihan: ' + error.message);
+          return;
+        }
+        rememberSessions(data || []);
         setLoaded(true);
       });
   }, [eventId]);
 
   function addRow() {
-    setRows(r => [...r, { _new: true, id: `tmp_${Date.now()}`, tanggal: '', jam: '16:00', lokasi: '', catatan: '' }]);
+    setRows(r => [...r, { _new: true, id: crypto.randomUUID(), tanggal: '', jam: '16:00', lokasi: '', catatan: '' }]);
   }
 
   function updateRow(id: string, field: string, val: string) {
@@ -301,31 +319,47 @@ function LatihanEditor({ eventId }: { eventId: string }) {
   }
 
   async function save() {
-    setSaving(true);
-    // Delete rows no longer in list (existing rows)
-    const { data: existing } = await supabase.from('event_latihan').select('id').eq('event_id', eventId);
-    const existingIds = (existing || []).map((x: any) => x.id);
-    const keptIds = rows.filter(r => !r._new).map(r => r.id);
-    const toDelete = existingIds.filter((id: string) => !keptIds.includes(id));
-    for (const id of toDelete) await supabase.from('event_latihan').delete().eq('id', id);
-
-    // Upsert kept + new rows
-    for (const row of rows) {
-      if (!row.tanggal || !row.jam) continue;
-      if (row._new) {
-        await supabase.from('event_latihan').insert({ event_id: eventId, tanggal: row.tanggal, jam: row.jam, lokasi: row.lokasi || null, catatan: row.catatan || null });
-      } else {
-        await supabase.from('event_latihan').update({ tanggal: row.tanggal, jam: row.jam, lokasi: row.lokasi || null, catatan: row.catatan || null }).eq('id', row.id);
-      }
+    if (rows.some(row => !row.tanggal || !row.jam)) {
+      toast.error('Isi tanggal dan jam setiap sesi latihan.');
+      return;
     }
-    // Reload
-    const { data } = await supabase.from('event_latihan').select('id, tanggal, jam, lokasi, catatan').eq('event_id', eventId).order('tanggal');
-    setRows(data || []);
+    setSaving(true);
+    const { data: result, error } = await supabase.rpc('save_training_sessions', {
+      p_event_id: eventId,
+      p_expected: expected,
+      p_sessions: rows.map(row => ({
+        id: row._new ? null : row.id, tanggal: row.tanggal, jam: row.jam,
+        lokasi: row.lokasi || null, catatan: row.catatan || null,
+      })),
+    });
+    if (error || !result?.ok) {
+      setSaving(false);
+      const message = result?.error === 'SESSION_HAS_ATTENDANCE'
+        ? 'Sesi yang sudah memiliki presensi tidak dapat dihapus atau diubah tanggal dan jamnya.'
+        : result?.error === 'STALE_SESSIONS'
+          ? 'Sesi telah diubah pengurus lain. Tutup dan buka kembali jadwal sebelum menyimpan.'
+        : result?.error === 'DUPLICATE_SESSION'
+          ? 'Ada sesi dengan tanggal dan jam yang sama. Periksa kembali pilihan latihan.'
+        : result?.error === 'TOO_FEW_SESSIONS'
+          ? 'Jumlah sesi lebih sedikit dari minimum yang ditetapkan untuk acara yang sudah dipublikasikan.'
+          : 'Gagal menyimpan sesi latihan: ' + (error?.message || result?.error || 'Coba lagi.');
+      toast.error(message);
+      return;
+    }
+    const { data, error: reloadError } = await supabase.from('event_latihan').select('id, tanggal, jam, lokasi, catatan').eq('event_id', eventId).order('tanggal').order('jam');
+    if (reloadError) {
+      toast.error('Sesi tersimpan, tetapi gagal memuat ulang. Tutup dan buka kembali jadwal.');
+      setSaving(false);
+      return;
+    }
+    rememberSessions(data || []);
+    onSaved();
     setSaving(false);
     toast.success('Jadwal latihan disimpan!');
   }
 
   if (!loaded) return <div className="text-xs text-gray-400 py-2">Memuat sesi latihan…</div>;
+  if (loadError) return <div role="alert" className="text-sm text-red-600">Sesi latihan gagal dimuat. Tutup dan buka kembali jadwal untuk mencoba lagi.</div>;
 
   return (
     <div className="border border-amber-200 bg-amber-50/60 rounded-xl p-4 space-y-3">
@@ -337,24 +371,26 @@ function LatihanEditor({ eventId }: { eventId: string }) {
           <Plus size={11}/> Tambah Sesi
         </button>
       </div>
+      {weekly && <p className="text-xs text-amber-800">Anggota cukup hadir di satu sesi untuk acara ini.</p>}
       {rows.length === 0 && (
-        <p className="text-xs text-gray-400 italic">Belum ada sesi — klik Tambah Sesi</p>
+        <div className="text-xs text-gray-500">
+          <p>Belum ada sesi. Klik Tambah Sesi dan lengkapi tanggal serta jam.</p>
+          {legacyDate && <p>Jadwal sebelumnya: {legacyDate}{legacyAlternative ? ` dan ${legacyAlternative}` : ''}. Periksa jam setiap sesi sebelum menyimpan.</p>}
+        </div>
       )}
       <div className="space-y-2">
-        {rows.map(row => (
-          <div key={row.id} className="grid grid-cols-[1fr_auto_1fr_auto] gap-2 items-center">
-            <input type="date" className="input text-xs" value={row.tanggal} onChange={e => updateRow(row.id, 'tanggal', e.target.value)} />
-            <input type="time" className="input text-xs w-24" value={row.jam} onChange={e => updateRow(row.id, 'jam', e.target.value)} />
-            <input type="text" className="input text-xs" placeholder="Lokasi (opsional)" value={row.lokasi || ''} onChange={e => updateRow(row.id, 'lokasi', e.target.value)} />
-            <button type="button" onClick={() => removeRow(row.id)} className="text-red-400 hover:text-red-600"><Trash2 size={14}/></button>
+        {rows.map((row, index) => (
+          <div key={row.id} className="grid grid-cols-1 sm:grid-cols-[1fr_auto_1fr_auto] gap-2 items-center">
+            <input type="date" aria-label={`Tanggal sesi ${index + 1}`} className="input text-xs" value={row.tanggal} onChange={e => updateRow(row.id, 'tanggal', e.target.value)} />
+            <input type="time" aria-label={`Jam sesi ${index + 1}`} className="input text-xs w-full sm:w-24" value={row.jam} onChange={e => updateRow(row.id, 'jam', e.target.value)} />
+            <input type="text" aria-label={`Lokasi sesi ${index + 1}`} className="input text-xs" placeholder="Lokasi (opsional)" value={row.lokasi || ''} onChange={e => updateRow(row.id, 'lokasi', e.target.value)} />
+            <button type="button" aria-label={`Hapus sesi ${index + 1}`} onClick={() => removeRow(row.id)} className="text-red-400 hover:text-red-600"><Trash2 size={14}/></button>
           </div>
         ))}
       </div>
-      {rows.length > 0 && (
         <button type="button" onClick={save} disabled={saving} className="btn-primary btn-sm w-full gap-1 text-xs">
           <Check size={13}/> {saving ? 'Menyimpan…' : 'Simpan Sesi Latihan'}
         </button>
-      )}
     </div>
   );
 }
@@ -419,11 +455,6 @@ export function EditEventModal({ editEvent, setEditEvent, picOptions, loadEvents
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="label">Tanggal Latihan</label>
-              <input type="date" className="input" value={editEvent.tanggal_latihan||''}
-                onChange={e=>setEditEvent((v:any)=>({...v, tanggal_latihan:e.target.value}))}/>
-            </div>
-            <div>
               <label className="label">Warna Liturgi</label>
               <select className="input" value={editEvent.warna_liturgi||'Hijau'}
                 onChange={e=>setEditEvent((v:any)=>({...v, warna_liturgi:e.target.value}))}>
@@ -441,12 +472,18 @@ export function EditEventModal({ editEvent, setEditEvent, picOptions, loadEvents
               </div>
             </div>
           </div>
+          {isMK && <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={!editEvent.tanpa_latihan}
+              onChange={e => setEditEvent((v: any) => ({ ...v, tanpa_latihan: !e.target.checked }))} />
+            Acara ini memiliki latihan
+          </label>}
 
           {/* Sesi latihan dapat dijadwalkan jauh sebelum acara. */}
-          {(isMK || editEvent.is_misa_besar) && (
-            <LatihanEditor eventId={editEvent.id} />
+          {!editEvent.tanpa_latihan && (isMK || editEvent.tipe_event === 'Mingguan' || editEvent.is_misa_besar) && (
+            <LatihanEditor eventId={editEvent.id} weekly={editEvent.tipe_event === 'Mingguan'}
+              legacyDate={editEvent.tanggal_latihan} legacyAlternative={editEvent.latihan_hari_alt} onSaved={loadEvents} />
           )}
-          {isMK && (
+          {isMK && !editEvent.tanpa_latihan && (
             <div>
               <label className="label" htmlFor="edit-min-sesi-latihan">Minimal sesi latihan yang harus dihadiri</label>
               <input id="edit-min-sesi-latihan" type="number" min="1" step="1" className="input"
