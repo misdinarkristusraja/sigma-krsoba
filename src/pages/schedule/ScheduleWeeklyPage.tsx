@@ -6,6 +6,8 @@ import { useWeeklySchedule } from './hooks/useWeeklySchedule';
 import { useAutoAssign } from './hooks/useAutoAssign';
 import { WeekSelector } from './components/WeekSelector';
 import { EventCard } from './components/EventCard';
+import { useAuth } from '@/contexts/AuthContext';
+import { RotationSettings } from './components/RotationSettings';
 import { PriorityMonitor } from './components/PriorityMonitor';
 import { EditEventModal, DeleteEventModal } from './components/ScheduleModals';
 import { AddMisaModal } from './components/AddMisaModal';
@@ -13,20 +15,11 @@ import { MajorMassWizardModal } from './components/majorMass/MajorMassWizardModa
 import { Zap, FileEdit, Globe, Check, Pencil, Trash2, Plus, X as XIcon, ImageDown, Sparkles } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { exportCombinedPNG } from './components/ExportToolbar';
-import { parseSlotScheduleUniversal } from '@/lib/swapUtils';
-
-function parseSlotSchedule(draftNote: string | null, fallback: string) {
-  return parseSlotScheduleUniversal(draftNote, fallback);
-}
-
-const SLOT_INFO: Record<number, { time: string }> = {
-  1: { time: 'Sabtu 17:30'  },
-  2: { time: 'Minggu 06:00' },
-  3: { time: 'Minggu 08:00' },
-  4: { time: 'Minggu 17:30' },
-};
+import { allocateDuties, loadDutyRotation } from '@/lib/dutyRotation';
+import { massSlots, slotLabel, serializeMassSlots } from '@/lib/swapUtils';
 
 export default function ScheduleWeeklyPage() {
+  const { isAdmin } = useAuth();
   const { events, month, setMonth, year, setYear, loading, loadEvents } = useWeeklySchedule();
   const { generating, generate, monitorData, monitorLoad, loadMonitor } = useAutoAssign(year, month, loadEvents);
 
@@ -173,7 +166,7 @@ export default function ScheduleWeeklyPage() {
       }
     }
     const pics = ev.event_pics || [];
-    const nSlots = ev.tipe_event === 'Misa_Khusus' ? (ev.jumlah_misa || 1) : 4;
+    const nSlots = massSlots(ev).length;
     const missingPIC = Array.from({ length: nSlots }, (_, i) => i + 1)
       .filter(s => !pics.some((p: any) => p.slot === s));
     if (missingPIC.length && !confirm(`Misa ${missingPIC.join(', ')} belum ada PIC. Publish tetap?`)) return;
@@ -196,7 +189,7 @@ export default function ScheduleWeeklyPage() {
     setDeleteConf(null);
     loadEvents();
   }
-  async function saveEditEvent() {
+  async function saveEditEvent(slotFields?: { draft_note: string; jumlah_misa: number; tanggal_tugas: string }) {
     if (editEvent.tipe_event !== 'Mingguan' && (!Number.isInteger(editEvent.min_sesi_latihan) || editEvent.min_sesi_latihan < 1)) {
       throw new Error('Minimal sesi latihan harus berupa angka bulat minimal 1.');
     }
@@ -212,6 +205,7 @@ export default function ScheduleWeeklyPage() {
       perayaan: editEvent.perayaan, nama_event: (editEvent.perayaan || '').toUpperCase(),
       warna_liturgi: editEvent.warna_liturgi,
       draft_note: editEvent.draft_note,
+      ...slotFields,
       is_misa_besar: editEvent.is_misa_besar || false,
       tanpa_latihan: !!editEvent.tanpa_latihan,
       min_sesi_latihan: editEvent.tipe_event === 'Mingguan' ? 1 : editEvent.min_sesi_latihan,
@@ -227,33 +221,22 @@ export default function ScheduleWeeklyPage() {
     if (!Number.isInteger(f.min_sesi_latihan) || f.min_sesi_latihan < 1) { toast.error('Minimal sesi latihan harus berupa angka bulat minimal 1.'); return; }
 
     const isMR     = f.tipe === 'Mingguan_HariRaya';
-    const isBiasa  = f.tipe === 'Misa_Khusus_Biasa';
-    // Both Misa_Khusus and Misa_Khusus_Biasa stored as 'Misa_Khusus' tipe_event in DB
-    const dbTipe   = isMR ? 'Mingguan' : 'Misa_Khusus';
-    const nSlots   = isMR ? 4 : (f.slot_schedule?.length || 1);
+    const dbTipe = isMR ? 'Mingguan' : 'Misa_Khusus';
+    const schedule = f.slot_schedule.map((entry, index) => ({
+      slot: index + 1, tanggal: entry.tanggal || f.tanggal_tugas, jam: entry.jam,
+      quota: (entry as { quota?: number }).quota,
+    }));
+    const nSlots = schedule.length;
     const nPetugas = f.jumlah_petugas ?? 8;
-
-    let draftNote: string | null = null;
-    let tanggalLatihan: string | null = null;
-
-    if (isMR) {
-      tanggalLatihan = f.tanggal_latihan || null;
-    } else {
-      const schedule = f.slot_schedule || [{ tanggal: f.tanggal_tugas, jam: '07.00' }];
-      draftNote = `Jam: ${schedule.map((s: any, i: number) => `Slot ${i+1}: ${s.jam||'07.00'}|${s.tanggal||f.tanggal_tugas}`).join(' | ')}`;
-      // tanggal_latihan = latihan date if applicable
-      if (!f.tanpa_latihan && f.tanggal_latihan) {
-        tanggalLatihan = f.tanggal_latihan;
-      } else if (!f.tanpa_latihan && isBiasa) {
-        // default latihan = same day as first slot (e.g. a few hours before)
-        tanggalLatihan = schedule[0]?.tanggal || f.tanggal_tugas;
-      }
-    }
+    let draftNote: string;
+    try { draftNote = serializeMassSlots(schedule); }
+    catch (err: any) { toast.error(err.message); return; }
+    const tanggalLatihan = !f.tanpa_latihan ? f.tanggal_latihan || null : null;
 
     const { data: ev, error } = await supabase.from('events').insert({
       nama_event:      f.perayaan.toUpperCase(),
       tipe_event:      dbTipe,
-      tanggal_tugas:   f.tanggal_tugas,
+      tanggal_tugas:   schedule.reduce((latest, entry) => entry.tanggal > latest ? entry.tanggal : latest, f.tanggal_tugas),
       tanggal_latihan: tanggalLatihan,
       perayaan:        f.perayaan,
       warna_liturgi:   f.warna_liturgi,
@@ -269,51 +252,25 @@ export default function ScheduleWeeklyPage() {
     }).select().single();
     if (error) { toast.error('Gagal tambah: ' + error.message); return; }
 
-    // Auto-generate petugas jika diminta
-    if (f.auto_generate && ev?.id) {
-      await autoGeneratePetugas(ev.id, nSlots, nPetugas);
+    if (f.auto_generate) {
+      try {
+        const rotation = await loadDutyRotation(supabase);
+        const assignments = allocateDuties(rotation.members, massSlots(ev), rotation.bookings, rotation.rules, nPetugas);
+        if (assignments.length) {
+          const { error: assignError } = await supabase.from('assignments')
+            .insert(assignments.map(row => ({ ...row, event_id: ev.id })));
+          if (assignError) throw assignError;
+        }
+        toast.success('Draft dibuat. Posisi kosong: ' + (schedule.reduce((total, slot) => total + (slot.quota ?? nPetugas), 0) - assignments.length) + '.');
+      } catch (err: any) {
+        toast.error('Draft dibuat. Penugasan otomatis gagal: ' + err.message);
+      }
+    } else {
+      toast.success('Draft misa ditambahkan.');
     }
-
-    toast.success(`"${f.perayaan}" berhasil ditambahkan!${f.auto_generate ? ' Petugas otomatis di-assign.' : ''}`);
     setShowAddMisa(false);
     setAddMisaForm({ ...INIT_MISA_FORM });
     loadEvents();
-  }
-
-  async function autoGeneratePetugas(eventId: string, nSlots: number, nPetugas: number) {
-    // Ambil pool anggota aktif, sort by last assignment (sama seperti generate mingguan)
-    const { data: pool } = await supabase.from('users')
-      .select('id').eq('status', 'Active').eq('is_suspended', false)
-      .in('role', ['Misdinar_Aktif', 'Misdinar_Retired']);
-    if (!pool?.length) return;
-
-    const since60 = new Date(Date.now() - 60*24*3600*1000).toISOString();
-    const { data: recent } = await supabase.from('assignments')
-      .select('user_id, created_at').gte('created_at', since60);
-    const lastMap: Record<string, string> = {};
-    (recent || []).forEach((a: any) => {
-      if (!lastMap[a.user_id] || a.created_at > lastMap[a.user_id]) lastMap[a.user_id] = a.created_at;
-    });
-    const scored = (pool as any[]).map(u => ({
-      id: u.id,
-      score: lastMap[u.id] ? (Date.now() - new Date(lastMap[u.id]).getTime()) / 86400000 : 9999,
-    })).sort((a, b) => b.score - a.score);
-
-    let poolIdx = 0;
-    const assigns: any[] = [];
-    for (let slot = 1; slot <= nSlots; slot++) {
-      const used = new Set<string>();
-      let cnt = 0, att = 0;
-      while (cnt < nPetugas && att < scored.length * 4) {
-        const u = scored[poolIdx % scored.length];
-        poolIdx++; att++;
-        if (used.has(u.id)) continue;
-        used.add(u.id);
-        assigns.push({ event_id: eventId, user_id: u.id, slot_number: slot, position: cnt + 1 });
-        cnt++;
-      }
-    }
-    if (assigns.length) await supabase.from('assignments').insert(assigns);
   }
 
   // ── Inline PIC editing (PIC tab) ──────────────────────────
@@ -520,17 +477,9 @@ export default function ScheduleWeeklyPage() {
             ? <div className="card text-center py-10 text-gray-400">Belum ada jadwal bulan ini</div>
             : events.map((ev: any) => {
               const lc      = getLiturgyClass(ev.warna_liturgi);
-              const isMK    = ev.tipe_event === 'Misa_Khusus';
-              const nSlots  = isMK ? (ev.jumlah_misa || 1) : 4;
+              const nSlots = massSlots(ev).length;
               const isEditing = editPicEventId === ev.id;
-              const mkSched = isMK ? parseSlotSchedule(ev.draft_note, ev.tanggal_tugas) : [];
-              function getSlotTitle(slot: number): string {
-                if (isMK) {
-                  const sc = mkSched.find(s => s.slot === slot);
-                  return `Misa ${slot}${sc ? ` · ${sc.jam}` : ''}${sc?.tanggal ? ` (${formatDate(sc.tanggal, 'dd MMM')})` : ''}`;
-                }
-                return SLOT_INFO[slot]?.time || `Misa ${slot}`;
-              }
+              const getSlotTitle = (slot: number) => slotLabel(slot, ev.tipe_event, ev.draft_note, ev.tanggal_tugas);
               return (
                 <div key={ev.id} className={`card border-l-4 ${ev.is_draft ? 'border-yellow-400' : 'border-green-400'}`}>
                   <div className="flex items-center justify-between gap-3 mb-3">
@@ -721,7 +670,10 @@ export default function ScheduleWeeklyPage() {
 
       {/* ── TAB: MONITOR ── */}
       {activeTab === 'monitor' && (
-        <PriorityMonitor data={monitorData} loading={monitorLoad} onRefresh={loadMonitor} />
+        <div className="space-y-4">
+          <RotationSettings canEdit={isAdmin} />
+          <PriorityMonitor data={monitorData} loading={monitorLoad} onRefresh={loadMonitor} />
+        </div>
       )}
     </div>
   );

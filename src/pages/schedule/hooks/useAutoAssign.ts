@@ -4,6 +4,8 @@ const supabase = supabaseTyped as any;
 import { getLiturgiMinggu as getStaticLiturgi, getLiturgiByMonth } from '@/lib/liturgiData2026';
 import { getWeekends } from '@/lib/utils';
 import { fetchGcatholicMonth } from '@/lib/gcatholicUtils';
+import { allocateDuties, isJunior, loadDutyRotation } from '@/lib/dutyRotation';
+import { massSlots, todayStr } from '@/lib/swapUtils';
 import toast from 'react-hot-toast';
 
 const PETUGAS_PER_SLOT = 8;
@@ -16,33 +18,17 @@ async function fetchLiturgi(year: number, month: number) {
 }
 
 // ── Monitor data types ─────────────────────────────────────────────
-export interface MonitorMember {
-  id: string;
-  nickname: string;
-  nama_panggilan: string;
-  pendidikan?: string;
-  lingkungan?: string;
-  score: number;
-  daysSince: number;
-  relativePct: number;
-  tier: 'new' | 'high' | 'medium' | 'low';
-  rank: number;
-  count180: number;
-  countThisMonth: number;
-  k6Count: number;
-  k5Count: number;
-  kondisiCount: Record<string, number>;
-  bonus: number;
-  lastDate: string | null;
-}
-
 export interface MonitorStats {
-  members: MonitorMember[];
+  members: {
+    id: string;
+    nama_panggilan: string;
+    lingkungan?: string;
+    junior: boolean;
+    lastDate: string | null;
+    countThisMonth: number;
+  }[];
   totalSlotsMonth: number;
   filledSlots: number;
-  poolSize: number;
-  idealPerPerson: string | number;
-  weekendsInMonth: number;
 }
 
 export function useAutoAssign(year: number, month: number, onDone: () => void) {
@@ -65,41 +51,25 @@ export function useAutoAssign(year: number, month: number, onDone: () => void) {
         toast.loading(`✅ ${liturgyData.length} entri liturgi. Menghitung jadwal...`, { id: tid });
       }
 
-      const { data: pool, error: pErr } = await supabase
-        .from('users')
-        .select('id, nickname, nama_panggilan, pendidikan, lingkungan')
-        .eq('status', 'Active')
-        .eq('is_suspended', false)
-        .in('role', ['Misdinar_Aktif', 'Misdinar_Retired']);
-      if (pErr) throw pErr;
-      if (!pool?.length) throw new Error('Tidak ada anggota aktif');
-
-      const sixtyAgo = new Date(Date.now() - 60*24*60*60*1000).toISOString();
-      const { data: recent } = await supabase
-        .from('assignments').select('user_id, created_at').gte('created_at', sixtyAgo);
-      const lastMap: Record<string, string> = {};
-      (recent || []).forEach((a: any) => {
-        if (!lastMap[a.user_id] || a.created_at > lastMap[a.user_id]) lastMap[a.user_id] = a.created_at;
-      });
-      const scored = pool.map((u: any) => ({
-        ...u,
-        score: lastMap[u.id] ? (Date.now() - new Date(lastMap[u.id]).getTime()) / 86400000 : 9999,
-      })).sort((a: any, b: any) => b.score - a.score);
-
+      const { members, bookings, rules } = await loadDutyRotation(supabase);
+      if (!members?.length) throw new Error('Tidak ada anggota aktif');
       const weekends = getWeekends(year, month);
-      let poolIdx = 0, created = 0;
+      let created = 0;
+      let vacancies = 0;
 
       for (const wk of weekends) {
+        if (wk.saturday < todayStr()) continue;
         const liturgiMinggu = year === 2026
           ? getStaticLiturgi(wk.sunday)
           : (liturgyData.find((l: any) => l.date === wk.sunday && l.isMinggu) || null);
         const eventName    = liturgiMinggu?.name  || 'Misa Mingguan';
         const warnaLiturgi = liturgiMinggu?.color || 'Hijau';
 
-        const { data: existing } = await supabase.from('events')
+        const { data: existing, error: existingError } = await supabase.from('events')
           .select('id').eq('tanggal_tugas', wk.sunday)
-          .not('tipe_event','eq','Misa_Harian').maybeSingle();
-        if (existing) continue;
+          .eq('tipe_event','Mingguan').limit(1);
+        if (existingError) throw existingError;
+        if (existing?.length) continue;
 
         const { data: ev, error: evErr } = await supabase.from('events').insert({
           nama_event:        eventName.toUpperCase(),
@@ -114,32 +84,34 @@ export function useAutoAssign(year: number, month: number, onDone: () => void) {
         }).select().single();
         if (evErr) throw evErr;
 
-        const used = new Set<string>();
-        const assigns: any[] = [];
-        for (let slot = 1; slot <= 4; slot++) {
-          let cnt = 0, att = 0;
-          while (cnt < PETUGAS_PER_SLOT && att < scored.length * 4) {
-            const u = scored[poolIdx % scored.length];
-            poolIdx++; att++;
-            if (used.has(u.id)) continue;
-            used.add(u.id);
-            assigns.push({ event_id: ev.id, user_id: u.id, slot_number: slot, position: cnt + 1 });
-            cnt++;
+        const slots = massSlots(ev);
+        const assignments = allocateDuties(members, slots, bookings, rules, PETUGAS_PER_SLOT);
+        if (assignments.length) {
+          const { error } = await supabase.from('assignments').insert(assignments.map(row => ({ ...row, event_id: ev.id })));
+          if (error) {
+            const { error: cleanupError } = await supabase.from('events').delete().eq('id', ev.id).eq('is_draft', true);
+            if (cleanupError) throw new Error('Penugasan gagal dan draft perlu diperiksa: ' + cleanupError.message);
+            throw error;
           }
         }
-        if (assigns.length) await supabase.from('assignments').insert(assigns);
+        for (const row of assignments) {
+          const slot = slots.find(entry => entry.slot === row.slot_number)!;
+          bookings.push({ user_id: row.user_id, date: slot.tanggal });
+        }
+        vacancies += slots.length * PETUGAS_PER_SLOT - assignments.length;
         created++;
       }
 
       toast.success(
         created > 0
-          ? `✅ ${created} jadwal DRAFT dibuat. Isi PIC tiap slot lalu Publish!`
+          ? `✅ ${created} draft dibuat. Posisi kosong: ${vacancies}.`
           : 'Semua jadwal bulan ini sudah ada.',
         { id: tid, duration: 6000 }
       );
       onDone();
     } catch (err: any) {
       toast.error('Gagal: ' + err.message, { id: tid });
+      onDone();
     } finally {
       setGenerating(false);
     }
@@ -147,119 +119,51 @@ export function useAutoAssign(year: number, month: number, onDone: () => void) {
 
   const loadMonitor = useCallback(async () => {
     setMonitorLoad(true);
-    const now = new Date();
-    const { data: pool } = await supabase.from('users')
-      .select('id, nickname, nama_panggilan, pendidikan, lingkungan')
-      .eq('status', 'Active').eq('is_suspended', false)
-      .in('role', ['Misdinar_Aktif', 'Misdinar_Retired']);
-    if (!pool?.length) { setMonitorLoad(false); return; }
-
-    const since180str = new Date(+now - 180*24*3600*1000).toISOString().split('T')[0];
-    const since180    = new Date(+now - 180*24*3600*1000).toISOString();
-
-    const [{ data: scanTugas }, { data: recent }] = await Promise.all([
-      supabase.from('scan_records')
-        .select('user_id, timestamp, event_id, events(tanggal_tugas)')
-        .in('scan_type', ['tugas', 'walkin_tugas'])
-        .gte('timestamp', since180str + 'T00:00:00')
-        .order('timestamp', { ascending: false }),
-      supabase.from('assignments')
-        .select('user_id, created_at, slot_number, events(tanggal_tugas)')
-        .gte('created_at', since180)
-        .order('created_at', { ascending: false }),
-    ]);
-
-    const countMap: Record<string, number>      = {};
-    const lastScanDate: Record<string, string|null>  = {};
-    const lastEventDate: Record<string, string|null> = {};
-    (pool as any[]).forEach(u => {
-      countMap[u.id] = 0; lastScanDate[u.id] = null; lastEventDate[u.id] = null;
-    });
-
-    (scanTugas || []).forEach((s: any) => {
-      if (lastScanDate[s.user_id] === undefined) return;
-      if (!lastScanDate[s.user_id] || s.timestamp > (lastScanDate[s.user_id] as string)) lastScanDate[s.user_id] = s.timestamp;
-      const evTgl = s.events?.tanggal_tugas;
-      if (evTgl && (!lastEventDate[s.user_id] || evTgl > (lastEventDate[s.user_id] as string))) lastEventDate[s.user_id] = evTgl;
-    });
-    (recent||[]).forEach((a: any) => { if (countMap[a.user_id] !== undefined) countMap[a.user_id]++; });
-
-    const since30   = new Date(+now - 30*24*3600*1000).toISOString().split('T')[0];
-    const todayStr  = now.toISOString().split('T')[0];
-    const { data: recentRekap } = await supabase
-      .from('rekap_poin_acara')
-      .select('user_id, kondisi, poin, events!inner(tanggal_tugas)')
-      .gte('events.tanggal_tugas', since30).lte('events.tanggal_tugas', todayStr);
-
-    // Priority delta applied to daysSince score (higher score = higher priority = scheduled sooner).
-    // Hadir (K1-K3c): REDUCE score — person was recently active, lower their priority.
-    // K4c: tiny reduction — attended latihan only, slight credit.
-    // K6: INCREASE score — absen needs to be rescheduled sooner.
-    const KONDISI_DELTA: Record<string, number> = {
-      K1: -5, K2a: -4, K2b: -3, K3a: -3, K3b: -3, K3c: -2,
-      K4a: -2, K4c: -1, K6: +10,
-    };
-    const kondisiBonus: Record<string, number> = {};
-    const kondisiCount: Record<string, Record<string, number>> = {};
-    (pool as any[]).forEach(u => { kondisiBonus[u.id] = 0; kondisiCount[u.id] = {}; });
-    (recentRekap || []).forEach((r: any) => {
-      if (kondisiBonus[r.user_id] === undefined) return;
-      kondisiBonus[r.user_id] += KONDISI_DELTA[r.kondisi] || 0;
-      kondisiCount[r.user_id][r.kondisi] = (kondisiCount[r.user_id][r.kondisi] || 0) + 1;
-    });
-
-    const rawScored = (pool as any[]).map(u => {
-      const lc        = lastScanDate[u.id];
-      const daysSince = lc ? Math.max(1, Math.floor((+now - new Date(lc).getTime()) / 86400000)) : 9999;
-      const bonus     = kondisiBonus[u.id] || 0;
-      const score     = daysSince >= 9999 ? 9999 : Math.max(1, daysSince + bonus);
-      return { ...u, daysSince, score, count180: countMap[u.id],
-        k6Count: kondisiCount[u.id]?.K6||0, k5Count: kondisiCount[u.id]?.K4c||0,
-        kondisiCount: kondisiCount[u.id]||{}, bonus, lastDate: lastEventDate[u.id] };
-    }).sort((a: any, b: any) => b.score - a.score);
-
-    const nonNewScores = rawScored.filter(u => u.score < 9999).map(u => u.score);
-    const minScore  = nonNewScores.length ? Math.min(...nonNewScores) : 1;
-    const maxScore  = nonNewScores.length ? Math.max(...nonNewScores) : 1;
-    const scoreRange = maxScore - minScore;
-
-    const withPct = rawScored.map((u: any, i: number) => {
-      let pct: number;
-      if (u.score >= 9999) { pct = 100; }
-      else if (scoreRange === 0) {
-        const n = nonNewScores.length;
-        pct = n > 1 ? Math.round(100 - ((i / (n - 1)) * 60)) : 50;
-      } else {
-        pct = Math.round(((u.score - minScore) / scoreRange) * 95) + 5;
+    try {
+      const { members, bookings } = await loadDutyRotation(supabase);
+      const today = todayStr();
+      const monthPrefix = year + '-' + String(month).padStart(2, '0');
+      const lastDay = new Date(year, month, 0).getDate();
+      const { data, error } = await supabase.from('events')
+        .select('tanggal_tugas, tipe_event, draft_note, jumlah_misa, jumlah_petugas, assignments(slot_number)')
+        .gte('tanggal_tugas', monthPrefix + '-01').lte('tanggal_tugas', monthPrefix + '-' + lastDay)
+        .in('tipe_event', ['Mingguan', 'Jumper', 'Sabtu_Imam', 'Misa_Khusus']);
+      if (error) throw error;
+      const byMember = new Map<string, string[]>();
+      for (const { user_id, date } of bookings) {
+        const dates = byMember.get(user_id) || [];
+        dates.push(date);
+        byMember.set(user_id, dates);
       }
-      pct = Math.min(100, Math.max(1, pct));
-      const tier = u.score >= 9999 ? 'new' : u.score >= 30 ? 'high' : u.score >= 7 ? 'medium' : 'low';
-      return { ...u, relativePct: pct, tier, rank: i + 1 } as MonitorMember;
-    });
-
-    const weekendsInMonth  = getWeekends(year, month);
-    const totalSlotsMonth  = weekendsInMonth.length * 4 * PETUGAS_PER_SLOT;
-    const monthStart = `${year}-${String(month).padStart(2,'0')}-01`;
-    const monthEnd   = `${year}-${String(month).padStart(2,'0')}-31`;
-    const { data: thisMonthAssigns } = await supabase.from('assignments')
-      .select('user_id, events(tanggal_tugas, is_draft)')
-      .gte('events.tanggal_tugas', monthStart).lte('events.tanggal_tugas', monthEnd);
-
-    const assignedThisMonth: Record<string, number> = {};
-    (pool as any[]).forEach(u => { assignedThisMonth[u.id] = 0; });
-    (thisMonthAssigns||[]).filter((a: any) => a.events).forEach((a: any) => {
-      if (assignedThisMonth[a.user_id] !== undefined) assignedThisMonth[a.user_id]++;
-    });
-
-    setMonitorData({
-      members: withPct.map((u: any) => ({ ...u, countThisMonth: assignedThisMonth[u.id] || 0 })),
-      totalSlotsMonth,
-      filledSlots: (thisMonthAssigns||[]).filter((a: any) => a.events).length,
-      poolSize: pool.length,
-      idealPerPerson: pool.length > 0 ? (totalSlotsMonth / pool.length).toFixed(1) : 0,
-      weekendsInMonth: weekendsInMonth.length,
-    });
-    setMonitorLoad(false);
+      let totalSlotsMonth = 0;
+      let filledSlots = 0;
+      for (const event of data || []) {
+        for (const slot of massSlots(event)) {
+          const quota = slot.quota ?? event.jumlah_petugas ?? PETUGAS_PER_SLOT;
+          totalSlotsMonth += quota;
+          filledSlots += Math.min(quota, event.assignments.filter((row: any) => row.slot_number === slot.slot).length);
+        }
+      }
+      setMonitorData({
+        totalSlotsMonth,
+        filledSlots,
+        members: members.map(member => {
+          const dates = byMember.get(member.id) || [];
+          return {
+            ...member,
+            nama_panggilan: member.nama_panggilan || '',
+            junior: isJunior(member.created_at, today),
+            lastDate: dates.filter(date => date < today).sort().pop() || null,
+            countThisMonth: dates.filter(date => date.startsWith(monthPrefix)).length,
+          };
+        }).sort((a, b) => (a.lastDate || '').localeCompare(b.lastDate || '')
+          || a.countThisMonth - b.countThisMonth || a.id.localeCompare(b.id)),
+      });
+    } catch (err: any) {
+      toast.error('Gagal memuat riwayat jadwal: ' + err.message);
+    } finally {
+      setMonitorLoad(false);
+    }
   }, [year, month]);
 
   return { generating, generate, monitorData, monitorLoad, loadMonitor };

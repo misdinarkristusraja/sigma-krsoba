@@ -4,7 +4,7 @@ import { supabase as supabaseTyped } from '../lib/supabase';
 const supabase = supabaseTyped as any;
 import { useAuth } from '../contexts/AuthContext';
 import { parseQRValue } from '../lib/utils';
-import { effectiveDate, slotLabel } from '../lib/swapUtils';
+import { massSlots, slotLabel } from '../lib/swapUtils';
 import { selectTrainingCandidate } from '../lib/trainingSelection';
 import { jakartaDate, nextDate, jakartaLocalToISO } from '../lib/jakartaDate';
 import { Modal } from '../components/ui/Modal';
@@ -18,12 +18,6 @@ import toast from 'react-hot-toast';
 const AUTO_RETURN_SEC  = 4;
 const SCAN_COOLDOWN_MS = 60 * 60 * 1000; // anti-duplikat 60 menit
 
-const SLOT_TIMES_MIN = {
-  slot1: 17 * 60 + 30,  // 17:30 sabtu sore
-  slot2:  6 * 60,       // 06:00 minggu
-  slot3:  8 * 60,       // 08:00 minggu
-  slot4: 17 * 60 + 30,  // 17:30 minggu
-};
 // Window scan: H-1 jam s/d H+3 jam
 const WINDOW_BEFORE_MIN = 1 * 60;  // boleh scan 1 jam sebelum
 const WINDOW_AFTER_MIN  = 3 * 60;  // boleh scan 3 jam sesudah
@@ -55,74 +49,18 @@ function getLatihanMin(ev: any, defaultMin: number): number {
   return defaultMin;
 }
 
-function getActiveWindows(events: any[], today: string, latihanDefaultMin: number) {
-  const activeWindows: string[] = [];
-  for (const ev of events) {
-    const isWeekend  = ev.tipe_event !== 'Misa_Harian' && ev.tipe_event !== 'Misa_Khusus';
-    const isSaturdaySlot1 = isWeekend && effectiveDate(ev.tanggal_tugas, 1, ev.tipe_event) === today;
-    const isLatihanDay    = ev.tanggal_latihan === today || ev.latihan_hari_alt === today;
-    const isSunday        = ev.tanggal_tugas   === today;
-
-    if (isLatihanDay) {
-      const lMin = getLatihanMin(ev, latihanDefaultMin);
-      const lJamStr = `${String(Math.floor(lMin/60)).padStart(2,'0')}:${String(lMin%60).padStart(2,'0')}`;
-      if (isInTimeWindow(lMin)) activeWindows.push(`Latihan (${lJamStr})`);
-    }
-    if (isSaturdaySlot1) {
-      if (isInTimeWindow(SLOT_TIMES_MIN.slot1)) activeWindows.push('Sabtu 17:30');
-    }
-    if (isSunday && isWeekend) {
-      if (isInTimeWindow(SLOT_TIMES_MIN.slot2)) activeWindows.push('Minggu 06:00');
-      if (isInTimeWindow(SLOT_TIMES_MIN.slot3)) activeWindows.push('Minggu 08:00');
-      if (isInTimeWindow(SLOT_TIMES_MIN.slot4)) activeWindows.push('Minggu 17:30');
-    }
-    if (ev.tipe_event === 'Misa_Harian' && ev.tanggal_tugas === today) {
-      if (isInTimeWindow(7 * 60)) activeWindows.push('Misa Harian (07:00)');
-    }
-    if (ev.tipe_event === 'Misa_Khusus' && ev.tanggal_tugas === today) {
-      // Coba ambil dari draft_note per slot (format Slot N: HH.MM|date), ambil paling awal
-      const slotMatches = [...(ev.draft_note || '').matchAll(/Slot\s+\d+:\s*(\d{2})\.(\d{2})/gi)];
-      const mins = slotMatches.length
-        ? slotMatches.map((m: any) => parseInt(m[1]) * 60 + parseInt(m[2]))
-        : [7 * 60];
-      if (mins.some((m: number) => isInTimeWindow(m))) activeWindows.push(ev.perayaan || 'Misa Khusus');
-    }
-  }
-  return [...new Set(activeWindows)];
+function dutyWindows(events: any[], dates: string[]) {
+  return events.flatMap(event => massSlots(event)
+    .filter(slot => dates.includes(slot.tanggal))
+    .map(slot => ({
+      event,
+      slot: slot.slot,
+      label: slotLabel(slot.slot, event.tipe_event, event.draft_note),
+      min: Date.parse(slot.tanggal + 'T' + slot.jam.replace('.', ':') + '+07:00') / 60000,
+    })));
 }
 
-function getNextWindowLabel(events: any[], today: string, latihanDefaultMin: number) {
-  const now = nowMinutesWIB();
-  const all: { label: string; min: number }[] = [];
-  for (const ev of events) {
-    const isWeekend  = ev.tipe_event !== 'Misa_Harian' && ev.tipe_event !== 'Misa_Khusus';
-    const isSaturdaySlot1 = isWeekend && effectiveDate(ev.tanggal_tugas, 1, ev.tipe_event) === today;
-
-    if (ev.tanggal_latihan === today || ev.latihan_hari_alt === today) {
-      const lMin = getLatihanMin(ev, latihanDefaultMin);
-      const lJamStr = `${String(Math.floor(lMin/60)).padStart(2,'0')}:${String(lMin%60).padStart(2,'0')}`;
-      all.push({ label: `Latihan ${lJamStr}`, min: lMin });
-    }
-    if (isSaturdaySlot1) {
-      all.push({ label: 'Sabtu 17:30', min: SLOT_TIMES_MIN.slot1 });
-    }
-    if (ev.tanggal_tugas === today) {
-      if (ev.tipe_event === 'Misa_Harian') {
-        all.push({ label: 'Misa Harian (07:00)', min: 7 * 60 });
-      } else if (ev.tipe_event === 'Misa_Khusus') {
-        const slotMatches = [...(ev.draft_note || '').matchAll(/Slot\s+\d+:\s*(\d{2})\.(\d{2})/gi)];
-        const mins = slotMatches.length
-          ? slotMatches.map((m: any) => parseInt(m[1]) * 60 + parseInt(m[2]))
-          : [7 * 60];
-        const earliest = Math.min(...mins);
-        all.push({ label: ev.perayaan || 'Misa Khusus', min: earliest });
-      } else {
-        all.push({ label: 'Minggu 06:00', min: SLOT_TIMES_MIN.slot2 });
-        all.push({ label: 'Minggu 08:00', min: SLOT_TIMES_MIN.slot3 });
-        all.push({ label: 'Minggu 17:30', min: SLOT_TIMES_MIN.slot4 });
-      }
-    }
-  }
+function getNextWindowLabel(all: ReturnType<typeof dutyWindows>, now: number) {
   // "belum masuk window" = slot - WINDOW_BEFORE_MIN masih di depan sekarang
   const upcoming = all.filter(a => a.min - WINDOW_BEFORE_MIN > now).sort((a, b) => a.min - b.min);
   if (!upcoming.length) return null;
@@ -158,6 +96,7 @@ export default function ScanPage() {
   const [showManual,    setShowManual]    = useState(false);
   const [manualNick,    setManualNick]    = useState('');
   const [manualLoading, setManualLoading] = useState(false);
+  const [scanChoice, setScanChoice] = useState<{ name: string; options: { label: string; save: () => Promise<void> }[] } | null>(null);
   const [trainingChoice, setTrainingChoice] = useState<any>(null);
   const [choosingTraining, setChoosingTraining] = useState(false);
 
@@ -267,19 +206,27 @@ export default function ScanPage() {
     const isAnomaly = member.myid !== parsed.myid?.toUpperCase();
 
     // 3. Cari semua event relevan hari ini (tanggal_tugas, tanggal_latihan hari ini, atau besok untuk Slot 1 Sabtu)
-    const today = jakartaDate(new Date());
+    const scannedAt = new Date();
+    const today = jakartaDate(scannedAt);
+    const yesterday = jakartaDate(new Date(+scannedAt - 86400000));
     const tomorrow = nextDate(today);
+    const following = nextDate(tomorrow);
 
     const { data: matchingEvents, error: eventError } = await supabase
       .from('events')
-      .select('id, nama_event, tipe_event, tanggal_tugas, tanggal_latihan, latihan_hari_alt, perayaan, draft_note, status_event, latihan_times, is_misa_besar, min_sesi_latihan, event_latihan(id)')
-      .or(`tanggal_tugas.eq.${today},tanggal_latihan.eq.${today},latihan_hari_alt.eq.${today},tanggal_tugas.eq.${tomorrow}`)
+      .select('id, nama_event, tipe_event, tanggal_tugas, tanggal_latihan, latihan_hari_alt, perayaan, draft_note, jumlah_misa, status_event, latihan_times, is_misa_besar, min_sesi_latihan, event_latihan(id)')
+      .or([
+        'tanggal_tugas.in.(' + [yesterday, today, tomorrow, following].join(',') + ')',
+        'tanggal_latihan.eq.' + today,
+        'latihan_hari_alt.eq.' + today,
+        ...[yesterday, today, tomorrow].map(date => 'draft_note.ilike.*|' + date + '*'),
+      ].join(','))
       .in('status_event', ['Akan_Datang','Berlangsung'])
       .not('is_draft', 'eq', true)
       .order('tanggal_tugas', { ascending: true });
 
     const { data: sessions, error: sessionError } = await supabase.from('event_latihan')
-      .select('id,event_id,jam,events!inner(id,nama_event,tipe_event,tanggal_tugas,tanggal_latihan,latihan_hari_alt,perayaan,draft_note,status_event,latihan_times,is_misa_besar,min_sesi_latihan,is_draft,event_latihan(id))')
+      .select('id,event_id,jam,events!inner(id,nama_event,tipe_event,tanggal_tugas,tanggal_latihan,latihan_hari_alt,perayaan,draft_note,jumlah_misa,status_event,latihan_times,is_misa_besar,min_sesi_latihan,is_draft,event_latihan(id))')
       .eq('tanggal', today).eq('events.is_draft', false).in('events.status_event', ['Akan_Datang','Berlangsung']);
     if (eventError || sessionError) { showResult({ status:'error', message:'Gagal memuat jadwal latihan.', member }); return; }
     const todayEvents: any[] = [...(matchingEvents || [])];
@@ -324,6 +271,40 @@ export default function ScanPage() {
     });
     const isLatihanScan = parsed.type === 'latihan' || isLatihanWindow;
 
+    const windows = dutyWindows(todayEvents, [yesterday, today, tomorrow]);
+    const scanMinute = Math.floor(+scannedAt / 60000);
+    const active = windows.filter(window =>
+      scanMinute >= window.min - WINDOW_BEFORE_MIN && scanMinute <= window.min + WINDOW_AFTER_MIN);
+    const activeWindows = [...new Set(active.map(window => window.label))];
+    const dutyEvents = todayEvents.filter(event => active.some(window => window.event.id === event.id));
+    const eventIds = [...new Set(active.map(window => window.event.id))];
+    const [{ data: assignments, error: assignmentError }, { data: swaps, error: swapError }] = eventIds.length ? await Promise.all([
+      supabase.from('assignments').select('id,event_id,slot_number').eq('user_id', member.id).in('event_id', eventIds),
+      supabase.from('swap_requests').select('assignment_id,assignments!inner(event_id,slot_number)')
+        .eq('pengganti_id', member.id).eq('status', 'Replaced').in('assignments.event_id', eventIds),
+    ]) : [{ data: [], error: null }, { data: [], error: null }];
+    if (assignmentError || swapError) {
+      showResult({ status:'error', message:'Gagal memeriksa penugasan misa.', member });
+      return;
+    }
+
+    const matches = active.flatMap(window => {
+      const assignment = (assignments || []).find((row: any) => row.event_id === window.event.id && row.slot_number === window.slot);
+      const swap = (swaps || []).find((row: any) => row.assignments.event_id === window.event.id && row.assignments.slot_number === window.slot);
+      if (!assignment && !swap) return [];
+      return [{ ...window, assignmentId: assignment?.id || swap.assignment_id, isSwapReplace: !assignment }];
+    });
+    const dutyOptions = matches.map(match => ({
+      label: (match.event.perayaan || match.event.nama_event) + ' · ' + match.label,
+      save: () => saveScanRecord({
+        member, parsed, eventId: match.event.id, assignmentId: match.assignmentId,
+        isAnomaly: match.isSwapReplace ? false : isAnomaly,
+        isWalkIn: match.isSwapReplace,
+        walkInReason: match.isSwapReplace ? 'Pengganti resmi (swap disetujui)' : null,
+        raw, activeWindows, forceNoAnomaly: match.isSwapReplace,
+      }),
+    }));
+
     if (isLatihanScan && latihanEvents.length > 0) {
       // ── JALUR LATIHAN: tidak perlu override, tidak perlu window ketat ──
       const { data: assignments, error: assignmentError } = await supabase.from('assignments')
@@ -337,81 +318,39 @@ export default function ScanPage() {
       if (!candidates.length) { showResult({ status:'error', message:'Tidak ada sesi latihan yang dapat dipilih untuk acara ini.', member }); return; }
       const selected = selectTrainingCandidate(candidates, (assignments || []).map((a: any) => a.event_id));
       const context = { member, parsed, raw, isAnomaly, candidates, assignments: assignments || [] };
-      if (!selected) { setTrainingChoice(context); return; }
-      await saveSelectedTraining(context, selected);
-      return;
-    }
-
-    // 6. Validasi window waktu untuk scan TUGAS
-    const activeWindows = getActiveWindows(todayEvents, today, latihanDefaultMin);
-    if (activeWindows.length === 0) {
-      const nextWindow = getNextWindowLabel(todayEvents, today, latihanDefaultMin);
-      const msg = nextWindow
-        ? `Di luar window scan. Berikutnya: ${nextWindow}`
-        : `Semua window scan hari ini sudah lewat.`;
-      openOverride({ member, parsed, raw, isAnomaly, events: todayEvents, reason: msg });
-      return;
-    }
-
-    // 7. Cari event yang paling relevan (tempat user dijadwalkan)
-    let targetEvent   = null;
-    let assignmentId  = null;
-    let isSwapReplace = false; // user hadir sebagai pengganti resmi (swap Replaced)
-
-    for (const ev of todayEvents) {
-      const { data: asgns } = await supabase.from('assignments')
-        .select('id, slot_number').eq('user_id', member.id).eq('event_id', ev.id);
-      if (asgns?.length) {
-        const todayAsgn = asgns.find((a: any) => effectiveDate(ev.tanggal_tugas, a.slot_number, ev.tipe_event) === today);
-        if (todayAsgn) {
-          targetEvent = ev;
-          assignmentId = todayAsgn.id;
-          break;
-        }
+      const recordTraining = async () => {
+        if (!selected) { setTrainingChoice(context); return; }
+        await saveSelectedTraining(context, selected);
+      };
+      if (dutyOptions.length && parsed.type !== 'latihan') {
+        setScanChoice({ name: member.nama_panggilan, options: [
+          ...dutyOptions, { label: 'Catat latihan', save: recordTraining },
+        ] });
+      } else {
+        await recordTraining();
       }
-    }
-
-    // 7b. Tidak ada di assignments — cek apakah pengganti resmi via swap Replaced
-    if (!targetEvent) {
-      const todayEventIds = (todayEvents as any[]).map((ev: any) => ev.id);
-      if (todayEventIds.length) {
-        const { data: swapMatch } = await supabase
-          .from('swap_requests')
-          .select('id, assignment_id, assignments(event_id)')
-          .eq('pengganti_id', member.id)
-          .eq('status', 'Replaced')
-          .in('assignments.event_id', todayEventIds)
-          .not('pengganti_id', 'is', null)
-          .limit(1)
-          .maybeSingle();
-        if (swapMatch?.assignments?.event_id) {
-          const swapEventId = swapMatch.assignments.event_id;
-          targetEvent = (todayEvents as any[]).find(ev => ev.id === swapEventId) || null;
-          assignmentId = swapMatch.assignment_id;
-          isSwapReplace = true;
-        }
-      }
-    }
-
-    // 8. User tidak ada di jadwal hari ini → Walk-in / override
-    if (!targetEvent) {
-      openOverride({
-        member, parsed, raw, isAnomaly, events: todayEvents,
-        reason: `${member.nama_panggilan} tidak ada di jadwal hari ini.`,
-        scanTypeHint: 'tugas',
-      });
       return;
     }
 
-    // ✅ Semua validasi lulus — simpan tugas
-    // Pengganti resmi (swap): scan_type = walkin_tugas, is_walk_in = true, tapi BUKAN anomali
-    await saveScanRecord({
-      member, parsed, eventId: targetEvent.id, assignmentId,
-      isAnomaly: isSwapReplace ? false : isAnomaly,
-      isWalkIn: isSwapReplace,
-      walkInReason: isSwapReplace ? 'Pengganti resmi (swap disetujui)' : null,
-      raw, activeWindows,
-      forceNoAnomaly: isSwapReplace,
+    if (dutyOptions.length > 1) {
+      setScanChoice({ name: member.nama_panggilan, options: dutyOptions });
+      return;
+    }
+    if (dutyOptions.length === 1) {
+      await dutyOptions[0].save();
+      return;
+    }
+    if (!active.length) {
+      const next = getNextWindowLabel(windows, scanMinute);
+      openOverride({ member, parsed, raw, isAnomaly, events: dutyEvents.length ? dutyEvents : todayEvents,
+        reason: next ? 'Di luar jam scan. Berikutnya: ' + next : 'Tidak ada waktu scan tugas yang aktif.' });
+      return;
+    }
+
+    openOverride({
+      member, parsed, raw, isAnomaly, events: dutyEvents,
+      reason: member.nama_panggilan + ' tidak memiliki jadwal tugas pada jam scan ini.',
+      scanTypeHint: 'tugas',
     });
   }
 
@@ -640,7 +579,7 @@ export default function ScanPage() {
   }
 
   function handleReset() {
-    setResult(null); setOverride(null); setTrainingChoice(null);
+    setResult(null); setOverride(null); setTrainingChoice(null); setScanChoice(null);
     setCountdown(0); if (returnRef.current) clearInterval(returnRef.current);
     startCamera();
   }
@@ -657,6 +596,21 @@ export default function ScanPage() {
   // ─── RENDER ─────────────────────────────────────────────────
   return (
     <div className="min-h-screen bg-gray-950 flex flex-col">
+      <Modal open={!!scanChoice} onClose={handleReset} title="Pilih presensi">
+        <p className="mb-3 text-sm">Pilih presensi yang akan dicatat untuk {scanChoice?.name}.</p>
+        <div className="space-y-2">
+          {scanChoice?.options.map(({ label, save }, index) => (
+            <button key={index} type="button" className="btn-outline w-full justify-start"
+              onClick={async () => {
+                setScanChoice(null);
+                try { await save(); }
+                catch { showResult({ status: 'error', message: 'Gagal menyimpan presensi.' }); }
+              }}>
+              {label}
+            </button>
+          ))}
+        </div>
+      </Modal>
       <Modal open={!!trainingChoice} onClose={handleReset} title="Pilih acara latihan">
         <p className="text-sm text-gray-700 mb-3">Lebih dari satu acara memiliki latihan hari ini. Pilih acara untuk {trainingChoice?.member?.nama_panggilan}.</p>
         <div className="space-y-2">

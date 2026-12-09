@@ -87,7 +87,7 @@ export default function SwapPage() {
     // Tidak filter tanggal — admin butuh akses semua jadwal untuk rekap historis.
     (async () => {
       const { data: evData } = await supabase.from('events')
-        .select('id, nama_event, perayaan, tanggal_tugas, tipe_event')
+        .select('id, nama_event, perayaan, tanggal_tugas, tipe_event, draft_note')
         .order('tanggal_tugas', { ascending: false })
         .limit(120);
       if (!evData?.length) { setAllAssignments([]); return; }
@@ -111,7 +111,7 @@ export default function SwapPage() {
     const { data } = await supabase
       .from('swap_requests')
       .select(`*,
-        assignment:assignment_id(slot_number, events(nama_event, tanggal_tugas, perayaan, tipe_event)),
+        assignment:assignment_id(slot_number, events(nama_event, tanggal_tugas, perayaan, tipe_event, draft_note)),
         pic:pic_user_id(nama_panggilan, hp_anak, hp_ortu),
         pengganti:pengganti_id(nama_panggilan)`)
       .eq('requester_id', profile!.id)
@@ -125,7 +125,7 @@ export default function SwapPage() {
       .from('swap_requests')
       .select(`*,
         requester:requester_id(nama_panggilan, lingkungan),
-        assignment:assignment_id(event_id, slot_number, events(nama_event, tanggal_tugas, perayaan, tipe_event))`)
+        assignment:assignment_id(event_id, slot_number, events(nama_event, tanggal_tugas, perayaan, tipe_event, draft_note))`)
       .eq('is_penawaran', true).eq('status','Offered')
       .neq('requester_id', profile?.id)
       .order('created_at', { ascending: false }).limit(50);
@@ -140,7 +140,7 @@ export default function SwapPage() {
     // Filter .gte('events.tanggal_tugas') di embedded relation tidak reliable di PostgREST.
     const { data: evData } = await supabase
       .from('events')
-      .select('id, nama_event, tanggal_tugas, perayaan, tipe_event, event_pics(slot, nama, hp, urutan)')
+      .select('id, nama_event, tanggal_tugas, perayaan, tipe_event, draft_note, event_pics(slot, nama, hp, urutan)')
       .gte('tanggal_tugas', today)
       .eq('is_draft', false)
       .order('tanggal_tugas')
@@ -167,7 +167,7 @@ export default function SwapPage() {
       .select(`*,
         requester:requester_id(nama_panggilan, lingkungan, nickname),
         pengganti:pengganti_id(nama_panggilan),
-        assignment:assignment_id(slot_number, events(nama_event, tanggal_tugas, perayaan, tipe_event)),
+        assignment:assignment_id(slot_number, events(nama_event, tanggal_tugas, perayaan, tipe_event, draft_note)),
         pic:pic_user_id(nama_panggilan)`)
       .order('created_at', { ascending: false }).limit(100);
     setAllReqs(data||[]);
@@ -238,7 +238,7 @@ export default function SwapPage() {
     // Hitung expires_at: terminal = sekarang (sudah selesai), offered = sampai tanggal event,
     // lainnya = 24 jam dari sekarang (PIC approval window).
     const asgn      = allAssignments.find((a: any) => a.id === f.assignment_id);
-    const eventDate = asgn?.events?.tanggal_tugas;
+    const eventDate = effectiveDate(asgn?.events?.tanggal_tugas, asgn?.slot_number, asgn?.events?.tipe_event, asgn?.events?.draft_note);
     const expiresAt = isTerminal
       ? new Date().toISOString()
       : isOffered && eventDate
@@ -444,8 +444,9 @@ export default function SwapPage() {
     const { start, end, label } = getCurrentWeekRange();
     const today = todayStr();
     const inWeek = (r: any) => {
-      const tgl = r.assignment?.events?.tanggal_tugas?.slice(0, 10);
-      return tgl >= start && tgl <= end;
+      const event = r.assignment?.events;
+      const tgl = effectiveDate(event?.tanggal_tugas, r.assignment?.slot_number, event?.tipe_event, event?.draft_note)?.slice(0, 10);
+      return !!tgl && tgl >= start && tgl <= end;
     };
     const replaced = reqs.filter((r: any) => r.status === 'Replaced' && inWeek(r));
     // Offered: semua yang aktif di papan, tugas mendatang, urut terdekat
@@ -459,7 +460,7 @@ export default function SwapPage() {
       replaced.forEach((r: any) => {
         const ev   = r.assignment?.events;
         const slot = r.assignment?.slot_number;
-        lines.push(`• ${r.requester?.nama_panggilan} dibantu oleh ${r.pengganti?.nama_panggilan||'?'} — ${ev?.perayaan||ev?.nama_event||'?'} (${slotLabel(slot, ev?.tipe_event)}, ${formatDate(effectiveDate(ev?.tanggal_tugas, slot, ev?.tipe_event),'dd MMM')})`);
+        lines.push(`• ${r.requester?.nama_panggilan} dibantu oleh ${r.pengganti?.nama_panggilan||'?'} — ${ev?.perayaan||ev?.nama_event||'?'} (${slotLabel(slot, ev?.tipe_event, ev?.draft_note, ev?.tanggal_tugas)}, ${formatDate(effectiveDate(ev?.tanggal_tugas, slot, ev?.tipe_event, ev?.draft_note),'dd MMM')})`);
       });
       lines.push('');
     }
@@ -468,7 +469,7 @@ export default function SwapPage() {
       offered.forEach((r: any) => {
         const ev   = r.assignment?.events;
         const slot = r.assignment?.slot_number;
-        lines.push(`• ${r.requester?.nama_panggilan} — ${ev?.perayaan||ev?.nama_event||'?'} (${slotLabel(slot, ev?.tipe_event)}, ${formatDate(effectiveDate(ev?.tanggal_tugas, slot, ev?.tipe_event),'dd MMM')})`);
+        lines.push(`• ${r.requester?.nama_panggilan} — ${ev?.perayaan||ev?.nama_event||'?'} (${slotLabel(slot, ev?.tipe_event, ev?.draft_note, ev?.tanggal_tugas)}, ${formatDate(effectiveDate(ev?.tanggal_tugas, slot, ev?.tipe_event, ev?.draft_note),'dd MMM')})`);
       });
       lines.push('_Kalau bisa bantu, hubungi PIC atau langsung ambil lewat aplikasi. Terima kasih! 😊_');
       lines.push('');
@@ -535,7 +536,7 @@ export default function SwapPage() {
                     .select(`id, status, is_penawaran,
                       requester:requester_id(nama_panggilan),
                       pengganti:pengganti_id(nama_panggilan),
-                      assignment:assignment_id(slot_number, events(nama_event, tanggal_tugas, perayaan, tipe_event))`)
+                      assignment:assignment_id(slot_number, events(nama_event, tanggal_tugas, perayaan, tipe_event, draft_note))`)
                     .eq('status', 'Offered')
                     .eq('is_penawaran', true),
                 ]);
@@ -586,7 +587,7 @@ export default function SwapPage() {
                       )}
                     </div>
                     <p className="font-semibold text-gray-900 truncate">{ev?.perayaan||ev?.nama_event||'—'}</p>
-                    <p className="text-sm text-gray-500">{formatDate(effectiveDate(ev?.tanggal_tugas, req.assignment?.slot_number, ev?.tipe_event),'dd MMM yyyy')} · {slotLabel(req.assignment?.slot_number, ev?.tipe_event)}</p>
+                    <p className="text-sm text-gray-500">{formatDate(effectiveDate(ev?.tanggal_tugas, req.assignment?.slot_number, ev?.tipe_event, ev?.draft_note),'dd MMM yyyy')} · {slotLabel(req.assignment?.slot_number, ev?.tipe_event, ev?.draft_note, ev?.tanggal_tugas)}</p>
                     <p className="text-xs text-gray-400 italic mt-1">"{req.alasan}"</p>
                     {req.pengganti?.nama_panggilan && (
                       <p className="text-xs text-green-600 mt-1">✅ Digantikan: {req.pengganti.nama_panggilan}</p>
@@ -632,7 +633,7 @@ export default function SwapPage() {
                 <div className="flex items-start justify-between gap-3">
                   <div>
                     <p className="font-semibold text-gray-900 dark:text-slate-100">{ev?.perayaan || ev?.nama_event || 'Jadwal Misa'}</p>
-                    <p className="text-sm text-gray-500 dark:text-slate-400">{formatDate(effectiveDate(ev?.tanggal_tugas, req.assignment?.slot_number, ev?.tipe_event),'EEEE, dd MMM yyyy')} · {slotLabel(req.assignment?.slot_number, ev?.tipe_event)}</p>
+                    <p className="text-sm text-gray-500 dark:text-slate-400">{formatDate(effectiveDate(ev?.tanggal_tugas, req.assignment?.slot_number, ev?.tipe_event, ev?.draft_note),'EEEE, dd MMM yyyy')} · {slotLabel(req.assignment?.slot_number, ev?.tipe_event, ev?.draft_note, ev?.tanggal_tugas)}</p>
                     <p className="text-xs text-gray-400 dark:text-slate-400 mt-1">Dari: <strong>{req.requester?.nama_panggilan || 'Anggota'}</strong> ({req.requester?.lingkungan || '—'})</p>
                     <p className="text-xs text-gray-400 dark:text-slate-400 italic">"{req.alasan}"</p>
                     {isAlreadyAssigned && (
@@ -684,8 +685,8 @@ export default function SwapPage() {
                         <div className="font-semibold text-sm">{req.requester?.nama_panggilan}</div>
                         <div className="text-xs text-gray-400">{req.requester?.lingkungan}</div>
                       </td>
-                      <td className="text-xs">{ev?.perayaan||ev?.nama_event}<br/>{formatDate(effectiveDate(ev?.tanggal_tugas, req.assignment?.slot_number, ev?.tipe_event),'dd MMM')}</td>
-                      <td className="text-xs">{slotLabel(req.assignment?.slot_number, ev?.tipe_event)}</td>
+                      <td className="text-xs">{ev?.perayaan||ev?.nama_event}<br/>{formatDate(effectiveDate(ev?.tanggal_tugas, req.assignment?.slot_number, ev?.tipe_event, ev?.draft_note),'dd MMM')}</td>
+                      <td className="text-xs">{slotLabel(req.assignment?.slot_number, ev?.tipe_event, ev?.draft_note, ev?.tanggal_tugas)}</td>
                       <td className="text-xs text-gray-500 max-w-32 truncate">{req.alasan}</td>
                       <td><span className={`badge ${sc.color} text-xs`}>{sc.label}</span></td>
                       <td className="text-xs">{req.pengganti?.nama_panggilan||'—'}</td>
@@ -733,7 +734,7 @@ export default function SwapPage() {
                   <option value="">— Pilih jadwal —</option>
                   {mySched.map(s => (
                     <option key={s.id} value={s.id}>
-                      {s.events?.perayaan||s.events?.nama_event} · {slotLabel(s.slot_number, s.events?.tipe_event)} · {formatDate(effectiveDate(s.events?.tanggal_tugas, s.slot_number, s.events?.tipe_event),'dd MMM')}
+                      {s.events?.perayaan||s.events?.nama_event} · {slotLabel(s.slot_number, s.events?.tipe_event, s.events?.draft_note, s.events?.tanggal_tugas)} · {formatDate(effectiveDate(s.events?.tanggal_tugas, s.slot_number, s.events?.tipe_event, s.events?.draft_note),'dd MMM')}
                     </option>
                   ))}
                 </select>
@@ -793,10 +794,10 @@ export default function SwapPage() {
                   {allAssignments
                     .filter(a => !adminForm.requester_id || a.user_id === adminForm.requester_id)
                     .map(a => {
-                      const isPast = a.events?.tanggal_tugas < new Date().toISOString().split('T')[0];
+                      const isPast = (effectiveDate(a.events?.tanggal_tugas, a.slot_number, a.events?.tipe_event, a.events?.draft_note) || '') < todayStr();
                       return (
                         <option key={a.id} value={a.id}>
-                          {isPast ? '↩ ' : ''}{a.events?.perayaan||a.events?.nama_event} · {slotLabel(a.slot_number, a.events?.tipe_event)} · {formatDate(effectiveDate(a.events?.tanggal_tugas, a.slot_number, a.events?.tipe_event),'dd MMM yyyy')}
+                          {isPast ? '↩ ' : ''}{a.events?.perayaan||a.events?.nama_event} · {slotLabel(a.slot_number, a.events?.tipe_event, a.events?.draft_note, a.events?.tanggal_tugas)} · {formatDate(effectiveDate(a.events?.tanggal_tugas, a.slot_number, a.events?.tipe_event, a.events?.draft_note),'dd MMM yyyy')}
                         </option>
                       );
                     })
@@ -835,7 +836,7 @@ export default function SwapPage() {
               return (
                 <div className="mt-4 p-3 bg-green-50 rounded-xl text-xs text-green-700">
                   Preview: <strong>{req?.nama_panggilan}</strong> tukar dengan <strong>{peng?.nama_panggilan}</strong>
-                  {' '}untuk {asgn?.events?.perayaan||asgn?.events?.nama_event} ({slotLabel(asgn?.slot_number, asgn?.events?.tipe_event)})
+                  {' '}untuk {asgn?.events?.perayaan||asgn?.events?.nama_event} ({slotLabel(asgn?.slot_number, asgn?.events?.tipe_event, asgn?.events?.draft_note, asgn?.events?.tanggal_tugas)})
                 </div>
               );
             })()}
@@ -919,7 +920,7 @@ export default function SwapPage() {
           {claimingReq && (
             <div className="p-3 bg-purple-50 rounded-xl text-xs text-purple-700">
               <strong>Tugas:</strong> {claimingReq.assignment?.events?.perayaan || claimingReq.assignment?.events?.nama_event}<br/>
-              <strong>Misa:</strong> {slotLabel(claimingReq.assignment?.slot_number, claimingReq.assignment?.events?.tipe_event)}<br/>
+              <strong>Misa:</strong> {slotLabel(claimingReq.assignment?.slot_number, claimingReq.assignment?.events?.tipe_event, claimingReq.assignment?.events?.draft_note, claimingReq.assignment?.events?.tanggal_tugas)}<br/>
               <strong>Menggantikan:</strong> {claimingReq.requester?.nama_panggilan || 'Anggota'}
             </div>
           )}

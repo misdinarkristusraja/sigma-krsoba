@@ -3,7 +3,7 @@ import { supabase as supabaseTyped } from '../lib/supabase';
 const supabase = supabaseTyped as any;
 import { useAuth } from '../contexts/AuthContext';
 import { formatDate, getLiturgyClass, LITURGY_COLORS } from '../lib/utils';
-import { effectiveDate, parseSlotScheduleUniversal } from '../lib/swapUtils';
+import { effectiveDate, massSlots } from '../lib/swapUtils';
 import { trainingSessions } from '../lib/trainingSessions';
 import { getLiturgiByDate, getLiturgiByMonth, HARI_RAYA_NO_HARIAN, getFirstFriday, getSabtuImam } from '../lib/liturgiData2026';
 import { fetchGcatholicMonth, clearGcatholicCache } from '../lib/gcatholicUtils';
@@ -1617,8 +1617,8 @@ export function PublicSchedulePage({ internal = false }: { internal?: boolean })
 
   function renderEventCard(ev: any) {
     const lc           = getLiturgyClass(ev.warna_liturgi);
-    const isMK         = ev.tipe_event === 'Misa_Khusus';
-    const nSlots       = isMK ? (ev.jumlah_misa || 1) : 4;
+    const isMK         = ev.tipe_event === 'Misa_Khusus' || !!ev.slot_schedule?.length;
+    const nSlots       = massSlots(ev).length;
     const asgn         = ev.assignments || [];
     const pics         = ev.event_pics  || [];
     const borderCls    = LITURGY_BORDER[ev.warna_liturgi] || 'border-green-500';

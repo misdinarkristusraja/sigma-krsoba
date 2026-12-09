@@ -1,3 +1,4 @@
+import type { majorMassRotation } from './dutyRotation';
 import {
   MajorMassMember,
   MajorMassSlotConfig,
@@ -35,7 +36,8 @@ export function isSeniorMember(pendidikan?: string): boolean {
 export function allocateMajorMassSlots(
   members: MajorMassMember[],
   slots: MajorMassSlotConfig[],
-  rules: MajorMassRules
+  rules: MajorMassRules,
+  rotation?: ReturnType<typeof majorMassRotation>,
 ): MajorMassAllocationResult {
   // Sort slots by priorityRank ascending (rank 1 = highest priority first)
   const sortedSlots = [...slots].sort((a, b) => a.priorityRank - b.priorityRank);
@@ -84,7 +86,12 @@ export function allocateMajorMassSlots(
       // Helper to pick candidate from given pool
       const pickCandidates = (pool: MajorMassMember[], count: number) => {
         const picked: MajorMassMember[] = [];
-        for (const candidate of pool) {
+        const ordered = rotation ? pool.flatMap(member => {
+          const priority = rotation(member.id, slot.date, slot.time, memberDates.get(member.id)!);
+          return priority ? [{ member, ...priority }] : [];
+        }).sort((a, b) => a.last - b.last || a.load - b.load || b.member.kScore - a.member.kScore
+          || a.member.id.localeCompare(b.member.id)).map(row => row.member) : pool;
+        for (const candidate of ordered) {
           if (picked.length >= count) break;
           const currentDuties = memberDutyCount.get(candidate.id) || 0;
           if (currentDuties >= round) continue;

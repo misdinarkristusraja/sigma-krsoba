@@ -1,3 +1,5 @@
+import { jakartaDate } from './jakartaDate';
+
 /**
  * Utility functions for Task Swap (Tukar Jadwal / Papan Penawaran)
  */
@@ -20,10 +22,27 @@ export interface ParsedSlotSchedule {
   slot: number;
   jam: string;
   tanggal: string;
+  quota?: number;
+}
+
+export function serializeMassSlots(slots: ParsedSlotSchedule[]): string {
+  const timestamps = new Set<string>();
+  const entries = slots.map(({ slot, jam, tanggal, quota }) => {
+    const time = jam.replace(':', '.');
+    if (!/^([01]\d|2[0-3])\.[0-5]\d$/.test(time) || !/^\d{4}-\d{2}-\d{2}$/.test(tanggal)) {
+      throw new Error('Lengkapi tanggal dan jam untuk setiap misa.');
+    }
+    const stamp = tanggal + ' ' + time;
+    if (timestamps.has(stamp)) throw new Error('Dua misa tidak boleh memiliki tanggal dan jam yang sama.');
+    timestamps.add(stamp);
+    if (quota !== undefined && (!Number.isInteger(quota) || quota < 1 || quota > 30)) throw new Error('Kuota tiap misa harus 1–30 petugas.');
+    return 'Slot ' + slot + ': ' + time + '|' + tanggal + (quota === undefined ? '' : '#' + quota);
+  });
+  return 'Jam: ' + entries.join(' | ');
 }
 
 /**
- * Universal slot schedule parser for Misa Khusus.
+ * Parses saved slot data for standard overrides and special events.
  * Handles "Jam: Slot 1: 07.00|2026-12-25 | Slot 2: 09.00|2026-12-25" without broken split('|').
  */
 export function parseSlotScheduleUniversal(
@@ -32,15 +51,9 @@ export function parseSlotScheduleUniversal(
 ): ParsedSlotSchedule[] {
   if (!draftNote) return [];
   const results: ParsedSlotSchedule[] = [];
-  const reWithDate = /Slot\s+(\d+):\s*([\d.]+)\|(\d{4}-\d{2}-\d{2})/gi;
-  for (const m of draftNote.matchAll(reWithDate)) {
-    results.push({ slot: Number(m[1]), jam: m[2] || '07.00', tanggal: m[3] || fallbackDate });
-  }
-  if (!results.length) {
-    const reNoDate = /Slot\s+(\d+):\s*([\d.]+)/gi;
-    for (const m of draftNote.matchAll(reNoDate)) {
-      results.push({ slot: Number(m[1]), jam: m[2] || '07.00', tanggal: fallbackDate });
-    }
+  const pattern = /Slot\s+(\d+):\s*([01]?\d|2[0-3])[.:]([0-5]\d)\b(?:\s*\|\s*(\d{4}-\d{2}-\d{2})(?:#(\d{1,2}))?)?/gi;
+  for (const [, slot, hour, minute, date, quota] of draftNote.matchAll(pattern)) {
+    results.push({ slot: Number(slot), jam: hour.padStart(2, '0') + '.' + minute, tanggal: date || fallbackDate, ...(quota ? { quota: Number(quota) } : {}) });
   }
   return results;
 }
@@ -55,11 +68,7 @@ export const STATUS_CONFIG: Record<string, { label: string; color: string }> = {
   Tidak_Terganti:   { label: 'Tidak Terganti',        color: 'badge-red'    },
 };
 
-export const todayStr = (): string => {
-  const d = new Date();
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-};
+export const todayStr = () => jakartaDate(new Date());
 
 /**
  * Misa Harian tidak punya struktur slot Sabtu/Minggu (tulis "Misa N").
@@ -72,16 +81,42 @@ export function slotLabel(
   draftNote?: string | null,
   fallbackDate?: string
 ): string {
-  if (tipeEvent === 'Misa_Harian') return `Misa ${slot || 1}`;
-  if (tipeEvent === 'Misa_Khusus') {
+  if (draftNote || tipeEvent === 'Misa_Khusus' || tipeEvent === 'Misa_Harian') {
     const parsed = parseSlotScheduleUniversal(draftNote, fallbackDate || '');
-    const sc = parsed.find(s => s.slot === slot);
+    const sc = parsed.find(s => s.slot === (slot || 1));
     if (sc) {
       return `Misa ${slot} (${sc.jam})${sc.tanggal ? ` · ${sc.tanggal}` : ''}`;
     }
-    return `Misa ${slot || 1}`;
+    if (!hasWeekendTemplate(tipeEvent) || parsed.length) return `Misa ${slot || 1}`;
   }
-  return SLOT_LABELS[slot as number] || `Misa ${slot || 1}`;
+  return (hasWeekendTemplate(tipeEvent) && SLOT_LABELS[slot as number]) || `Misa ${slot || 1}`;
+}
+
+function hasWeekendTemplate(type?: string | null) {
+  return !type || ['Mingguan', 'Jumper', 'Sabtu_Imam'].includes(type);
+}
+
+export function massSlots(event: {
+  tanggal_tugas?: string | null;
+  tipe_event?: string | null;
+  draft_note?: string | null;
+  jumlah_misa?: number | null;
+  slot_schedule?: ParsedSlotSchedule[];
+}): ParsedSlotSchedule[] {
+  const date = event.tanggal_tugas || '';
+  const explicit = event.slot_schedule?.length
+    ? event.slot_schedule
+    : parseSlotScheduleUniversal(event.draft_note, date);
+  if (explicit.length) return explicit;
+  const weekend = hasWeekendTemplate(event.tipe_event);
+  return Array.from({ length: event.jumlah_misa || (weekend ? 4 : 1) }, (_, index) => {
+    const slot = index + 1;
+    return {
+      slot,
+      tanggal: effectiveDate(date, slot, event.tipe_event) || '',
+      jam: (weekend ? WEEKEND_SLOT_INFO[slot]?.jam : undefined) || '07.00',
+    };
+  });
 }
 
 /**
@@ -94,9 +129,12 @@ export function effectiveDate(
   tanggalTugas: string | null | undefined,
   slot: number | null | undefined,
   tipeEvent?: string | null,
+  draftNote?: string | null,
 ): string | null | undefined {
   if (!tanggalTugas) return tanggalTugas;
-  const isWeekend = tipeEvent !== 'Misa_Harian' && tipeEvent !== 'Misa_Khusus';
+  const explicit = parseSlotScheduleUniversal(draftNote, tanggalTugas);
+  if (explicit.length) return explicit.find(entry => entry.slot === (slot || 1))?.tanggal || tanggalTugas;
+  const isWeekend = hasWeekendTemplate(tipeEvent);
   if (isWeekend && slot === 1) {
     const d = new Date(tanggalTugas.slice(0, 10) + 'T00:00:00'); // parse lokal, hindari UTC shift
     d.setDate(d.getDate() - 1);
@@ -113,7 +151,7 @@ export function getEffectiveStatus(req: any, today: string = todayStr()): string
   if (req.status === 'Offered') {
     const ev = req.assignment?.events;
     if (ev?.tanggal_tugas) {
-      const eff = effectiveDate(ev.tanggal_tugas, req.assignment?.slot_number, ev.tipe_event);
+      const eff = effectiveDate(ev.tanggal_tugas, req.assignment?.slot_number, ev.tipe_event, ev.draft_note);
       if (eff && eff.slice(0, 10) < today) return 'Tidak_Terganti';
     } else if (req.expires_at) {
       const expDate = req.expires_at.slice(0, 10);
@@ -148,7 +186,7 @@ export function filterAndSortBoardRequests(
       const ev = req.assignment?.events;
       if (!ev || !ev.tanggal_tugas) return false;
 
-      const effDate = effectiveDate(ev.tanggal_tugas, req.assignment?.slot_number, ev.tipe_event);
+      const effDate = effectiveDate(ev.tanggal_tugas, req.assignment?.slot_number, ev.tipe_event, ev.draft_note);
       if (!effDate) return false;
 
       // Hanya tugas mendatang (today atau lebih baru)
@@ -158,8 +196,8 @@ export function filterAndSortBoardRequests(
       // Urutkan jadwal terdekat (effectiveDate asc, slot asc)
       const evA = a.assignment?.events;
       const evB = b.assignment?.events;
-      const dateA = effectiveDate(evA?.tanggal_tugas, a.assignment?.slot_number, evA?.tipe_event) || '';
-      const dateB = effectiveDate(evB?.tanggal_tugas, b.assignment?.slot_number, evB?.tipe_event) || '';
+      const dateA = effectiveDate(evA?.tanggal_tugas, a.assignment?.slot_number, evA?.tipe_event, evA?.draft_note) || '';
+      const dateB = effectiveDate(evB?.tanggal_tugas, b.assignment?.slot_number, evB?.tipe_event, evB?.draft_note) || '';
       const diff = dateA.localeCompare(dateB);
       if (diff !== 0) return diff;
       return (a.assignment?.slot_number || 0) - (b.assignment?.slot_number || 0);

@@ -3,6 +3,7 @@ import { X, Sparkles, Sliders, CheckCircle2, ArrowRight, ArrowLeft, Save, Send, 
 import toast from 'react-hot-toast';
 import { supabase } from '@/lib/supabase';
 import { MajorMassSlotConfig, MajorMassRules, MajorMassAllocationResult, MajorMassMember } from '@/types/majorMass';
+import { majorMassRotation, loadDutyRotation } from '@/lib/dutyRotation';
 import { allocateMajorMassSlots } from '@/lib/majorMassEngine';
 import { fetchMajorMassPoolAndScores, persistMajorMassSeries } from '@/lib/majorMassService';
 import { MajorMassPresetCards } from './MajorMassPresetCards';
@@ -113,14 +114,14 @@ export function MajorMassWizardModal({ isOpen, onClose, onComplete }: MajorMassW
     setLoading(true);
     const tid = 'sim-load';
     try {
-      toast.loading('Menghitung akumulasi skor K & ketersediaan anggota...', { id: tid });
-      const pool = await fetchMajorMassPoolAndScores(supabase, rules);
+      toast.loading('Menghitung riwayat tugas dan poin anggota…', { id: tid });
+      const [pool, rotation] = await Promise.all([fetchMajorMassPoolAndScores(supabase, rules), loadDutyRotation(supabase)]);
       if (!pool || pool.length === 0) {
         throw new Error('Tidak ada anggota misdinar aktif yang ditemukan.');
       }
       setMemberPool(pool);
 
-      const result = allocateMajorMassSlots(pool, slots, rules);
+      const result = allocateMajorMassSlots(pool, slots, rules, majorMassRotation(rotation));
       setAllocation(result);
       setCurrentStep(3);
       toast.success(`Simulasi berhasil! Terpilih alokasi untuk ${slots.length} misa.`, { id: tid });
@@ -137,6 +138,19 @@ export function MajorMassWizardModal({ isOpen, onClose, onComplete }: MajorMassW
     const tid = 'save-series';
     try {
       toast.loading(isDraft ? 'Menyimpan sebagai Draft...' : 'Mempublikasikan Misa Besar...', { id: tid });
+      const check = majorMassRotation(await loadDutyRotation(supabase));
+      const pending = new Map<string, Set<string>>();
+      for (const slot of allocation.slots) {
+        for (const booking of slot.assigned) {
+          const id = booking.member.id;
+          const dates = pending.get(id) || new Set<string>();
+          if (!check(id, slot.config.date, slot.config.time, dates)) {
+            throw new Error('Jadwal anggota berubah atau melampaui aturan rotasi. Jalankan simulasi kembali.');
+          }
+          dates.add(slot.config.date);
+          pending.set(id, dates);
+        }
+      }
       const createdIds = await persistMajorMassSeries(supabase, allocation, rules, isDraft);
       toast.success(
         `✅ Berhasil membuat ${createdIds.length} jadwal Misa Besar (${isDraft ? 'DRAFT' : 'PUBLISHED'}).`,

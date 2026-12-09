@@ -3,15 +3,9 @@ import { Check, X } from 'lucide-react';
 
 const WARNA_OPTIONS = ['Hijau','Merah','Putih','Ungu','MerahMuda','Hitam'];
 
-// Tipe misa:
-//   Misa_Khusus_Biasa  = Misa Khusus standar (bisa ada latihan, bisa tidak)
-//   Misa_Khusus        = Hari Raya Mandiri (default tanpa latihan, jumlah slot bebas)
-//   Mingguan_HariRaya  = Hari Raya + Mingguan (latihan Sabtu, 4 slot)
-
 export function AddMisaModal({ showAddMisa, setShowAddMisa, addMisaForm, setAddMisaForm, addMisaKhusus }: any) {
   if (!showAddMisa) return null;
 
-  const isMK       = addMisaForm.tipe === 'Misa_Khusus';
   const isMR       = addMisaForm.tipe === 'Mingguan_HariRaya';
   const isBiasa    = addMisaForm.tipe === 'Misa_Khusus_Biasa';
   const showLatihan = isMR || (isBiasa && !addMisaForm.tanpa_latihan);
@@ -42,8 +36,8 @@ export function AddMisaModal({ showAddMisa, setShowAddMisa, addMisaForm, setAddM
                 },
                 {
                   value: 'Mingguan_HariRaya',
-                  title: 'Hari Raya + Mingguan',
-                  desc: 'Weekend ada misa biasa DAN Hari Raya. Latihan Sabtu, 4 slot.',
+                  title: 'Misa Mingguan dengan Jadwal Khusus',
+                  desc: 'Atur 1–4 misa dengan tanggal dan jam sendiri. Cukup hadir satu sesi latihan.',
                 },
               ].map(opt => (
                 <label key={opt.value} className={`flex items-start gap-3 p-3 rounded-xl border-2 cursor-pointer transition-all ${addMisaForm.tipe === opt.value ? 'border-brand-800 dark:border-amber-500 bg-brand-50 dark:bg-slate-800/80 text-gray-900 dark:text-slate-100' : 'border-gray-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-gray-700 dark:text-slate-300'}`}>
@@ -54,10 +48,8 @@ export function AddMisaModal({ showAddMisa, setShowAddMisa, addMisaForm, setAddM
                       tipe: opt.value,
                       tanggal_latihan: '',
                       tanpa_latihan: opt.value === 'Misa_Khusus' ? true : false,
-                      jumlah_misa: opt.value === 'Mingguan_HariRaya' ? 4 : f.jumlah_misa,
-                      slot_schedule: opt.value === 'Misa_Khusus' || opt.value === 'Misa_Khusus_Biasa'
-                        ? [{ tanggal: f.tanggal_tugas || '', jam: '07.00' }]
-                        : f.slot_schedule,
+                      jumlah_misa: 1,
+                      slot_schedule: [{ tanggal: '', jam: '07.00' }],
                     }))} />
                   <div>
                     <span className="font-semibold text-sm text-gray-900 dark:text-white">{opt.title}</span>
@@ -80,7 +72,7 @@ export function AddMisaModal({ showAddMisa, setShowAddMisa, addMisaForm, setAddM
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="label">
-                  {isMR ? 'Tanggal Misa (Minggu) *' : 'Tanggal Misa *'}
+                  {isMR ? 'Tanggal Acuan Mingguan *' : 'Tanggal Misa *'}
                 </label>
                 <input type="date" className="input" value={addMisaForm.tanggal_tugas}
                   onChange={e => setAddMisaForm((f: any) => ({ ...f, tanggal_tugas: e.target.value }))} />
@@ -118,8 +110,7 @@ export function AddMisaModal({ showAddMisa, setShowAddMisa, addMisaForm, setAddM
               </div>
             )}
 
-            {/* Multi-slot config — hanya Misa_Khusus dan Misa_Khusus_Biasa */}
-            {(isMK || isBiasa) && (
+            {(
               <>
                 <div>
                   <label className="label">Jumlah Slot / Misa</label>
@@ -127,7 +118,7 @@ export function AddMisaModal({ showAddMisa, setShowAddMisa, addMisaForm, setAddM
                     onChange={e => {
                       const n = Number(e.target.value);
                       const cur = addMisaForm.slot_schedule || [];
-                      const next = Array.from({ length: n }, (_, i) => cur[i] || { tanggal: addMisaForm.tanggal_tugas || '', jam: '07.00' });
+                      const next = Array.from({ length: n }, (_, i) => cur[i] || { tanggal: '', jam: '07.00' });
                       setAddMisaForm((f: any) => ({ ...f, jumlah_misa: n, slot_schedule: next }));
                     }}>
                     {[1, 2, 3, 4].map(n => <option key={n} value={n}>{n} slot misa</option>)}
@@ -138,21 +129,29 @@ export function AddMisaModal({ showAddMisa, setShowAddMisa, addMisaForm, setAddM
                   <label className="label">Jadwal per Misa</label>
                   <div className="space-y-2">
                     {(addMisaForm.slot_schedule || []).map((sc: any, idx: number) => (
-                      <div key={idx} className="flex items-center gap-2 bg-gray-50 dark:bg-slate-800/60 rounded-xl p-2">
+                      <div key={idx} className="flex flex-wrap items-center gap-2 bg-gray-50 dark:bg-slate-800/60 rounded-xl p-2">
                         <span className="text-xs font-medium text-gray-600 dark:text-slate-300 w-14 shrink-0">Misa {idx + 1}</span>
-                        <input type="date" className="input text-sm flex-1" value={sc.tanggal}
+                        <input type="date" className="input text-sm flex-1" aria-label={'Tanggal Misa ' + (idx + 1)} value={sc.tanggal || addMisaForm.tanggal_tugas}
                           onChange={e => {
                             const next = [...addMisaForm.slot_schedule];
                             next[idx] = { ...next[idx], tanggal: e.target.value };
-                            const lastTgl = next[next.length - 1].tanggal || e.target.value;
-                            setAddMisaForm((f: any) => ({ ...f, slot_schedule: next, tanggal_tugas: lastTgl }));
+                            setAddMisaForm((f: any) => ({ ...f, slot_schedule: next }));
                           }} />
-                        <input type="text" className="input text-sm w-20" value={sc.jam} placeholder="07.00"
+                        <input type="time" className="input text-sm w-28" aria-label={'Jam Misa ' + (idx + 1)} value={sc.jam.replace('.', ':')}
                           onChange={e => {
                             const next = [...addMisaForm.slot_schedule];
                             next[idx] = { ...next[idx], jam: e.target.value };
                             setAddMisaForm((f: any) => ({ ...f, slot_schedule: next }));
                           }} />
+                        <label className="label w-full">
+                          Kuota Misa {idx + 1}
+                          <input type="number" min="1" max="30" className="input" value={sc.quota ?? addMisaForm.jumlah_petugas}
+                            onChange={e => {
+                              const next = [...addMisaForm.slot_schedule];
+                              next[idx] = { ...next[idx], quota: Number(e.target.value) };
+                              setAddMisaForm((f: any) => ({ ...f, slot_schedule: next }));
+                            }} />
+                        </label>
                       </div>
                     ))}
                   </div>
@@ -162,7 +161,7 @@ export function AddMisaModal({ showAddMisa, setShowAddMisa, addMisaForm, setAddM
 
             {/* Jumlah petugas per slot */}
             <div>
-              <label className="label">Jumlah Petugas per Slot (Maks. 30)</label>
+              <label className="label">Kuota bawaan per misa</label>
               <select className="input" value={addMisaForm.jumlah_petugas ?? 8}
                 onChange={e => setAddMisaForm((f: any) => ({ ...f, jumlah_petugas: Number(e.target.value) }))}>
                 {[4, 5, 6, 7, 8, 10, 12, 14, 16, 18, 20, 22, 25, 28, 30].map(n => (

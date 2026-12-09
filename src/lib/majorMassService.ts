@@ -5,6 +5,7 @@ import {
   MajorMassAllocationResult,
 } from '@/types/majorMass';
 import { calculateMemberScore, isSeniorMember } from './majorMassEngine';
+import { serializeMassSlots } from './swapUtils';
 import { fetchAllPages } from './pagination';
 
 /**
@@ -107,6 +108,7 @@ export async function persistMajorMassSeries(
       nama_event: config.name.toUpperCase(),
       tipe_event: 'Misa_Khusus',
       tanggal_tugas: config.date,
+      draft_note: serializeMassSlots([{ slot: 1, tanggal: config.date, jam: config.time }]),
       tanggal_latihan: config.rehearsalDate || null,
       perayaan: rules.seriesName,
       warna_liturgi: rules.seriesType === 'natal' ? 'Putih' : 'Putih',

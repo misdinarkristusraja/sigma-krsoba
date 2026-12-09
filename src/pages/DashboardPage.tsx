@@ -434,7 +434,7 @@ export default function DashboardPage() {
                     <div>
                       <p className="text-sm font-semibold text-gray-900 dark:text-slate-100">{a.events?.perayaan || a.events?.nama_event}</p>
                       <p className="text-xs text-gray-500 dark:text-slate-400">
-                        {formatDate(effectiveDate(a.events?.tanggal_tugas, a.slot_number, a.events?.tipe_event), 'EEEE, dd MMM')} · {slotLabel(a.slot_number, a.events?.tipe_event)}
+                        {formatDate(effectiveDate(a.events?.tanggal_tugas, a.slot_number, a.events?.tipe_event, a.events?.draft_note), 'EEEE, dd MMM')} · {slotLabel(a.slot_number, a.events?.tipe_event, a.events?.draft_note, a.events?.tanggal_tugas)}
                       </p>
                     </div>
                   </div>
@@ -532,7 +532,7 @@ export default function DashboardPage() {
                   <div key={s.id} className="p-2.5 bg-orange-50 dark:bg-orange-950/40 rounded-lg border border-orange-100 dark:border-orange-900/60">
                     <p className="text-xs font-semibold text-gray-800 dark:text-slate-100">{s.requester?.nama_panggilan}</p>
                     <p className="text-xs text-gray-500 dark:text-slate-400">
-                      {formatDate(effectiveDate(s.assignment?.events?.tanggal_tugas, s.assignment?.slot_number, s.assignment?.events?.tipe_event), 'dd MMM')} · {s.assignment?.events?.perayaan || s.assignment?.events?.nama_event || 'Jadwal Misa'} · {slotLabel(s.assignment?.slot_number, s.assignment?.events?.tipe_event)}
+                      {formatDate(effectiveDate(s.assignment?.events?.tanggal_tugas, s.assignment?.slot_number, s.assignment?.events?.tipe_event, s.assignment?.events?.draft_note), 'dd MMM')} · {s.assignment?.events?.perayaan || s.assignment?.events?.nama_event || 'Jadwal Misa'} · {slotLabel(s.assignment?.slot_number, s.assignment?.events?.tipe_event, s.assignment?.events?.draft_note, s.assignment?.events?.tanggal_tugas)}
                     </p>
                   </div>
                 ))}

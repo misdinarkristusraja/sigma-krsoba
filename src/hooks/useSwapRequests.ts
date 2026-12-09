@@ -23,7 +23,7 @@ export function useSwapRequests({ mode = 'board', userId, limit = 10 }: UseSwapR
           id, status, alasan, is_penawaran, created_at, expires_at,
           requester:requester_id(nama_panggilan, lingkungan, nickname),
           pengganti:pengganti_id(nama_panggilan),
-          assignment:assignment_id(slot_number, events(nama_event, tanggal_tugas, perayaan, tipe_event))
+          assignment:assignment_id(slot_number, events(nama_event, tanggal_tugas, perayaan, tipe_event, draft_note))
         `)
         .order('created_at', { ascending: false });
 

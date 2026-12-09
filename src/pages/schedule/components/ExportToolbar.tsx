@@ -5,7 +5,7 @@ import { formatDate } from '@/lib/utils';
 import { supabase as supabaseTyped } from '@/lib/supabase';
 const supabase = supabaseTyped as any;
 import toast from 'react-hot-toast';
-import { effectiveDate, parseSlotScheduleUniversal } from '@/lib/swapUtils';
+import { effectiveDate, massSlots, parseSlotScheduleUniversal } from '@/lib/swapUtils';
 import { trainingSessions } from '@/lib/trainingSessions';
 
 const SLOT_INFO: Record<number, { time: string; label: string; jam: string }> = {
@@ -48,9 +48,9 @@ function escHtml(s: string): string {
 
 // ── Core HTML builder ────────────────────────────────────────────────────────
 function buildExportHTML(ev: any, assignments: any[], pelatihOptions: any[] = []) {
-  const isMisaKhusus = ev.tipe_event === 'Misa_Khusus';
+  const isMisaKhusus = (ev.tipe_event === 'Misa_Khusus' || parseSlotScheduleUniversal(ev.draft_note).length > 0);
   const schedule     = isMisaKhusus ? parseSlotSchedule(ev.draft_note, ev.tanggal_tugas) : [];
-  const nSlots       = isMisaKhusus ? Math.max(ev.jumlah_misa || 1, schedule.length) : 4;
+  const nSlots = massSlots(ev).length;
   const bySlot: Record<number, any[]> = {};
   for (let s = 1; s <= nSlots; s++) bySlot[s] = assignments.filter(a => a.slot_number === s);
   const perayaan = escHtml((ev.perayaan || ev.nama_event || 'MISA MINGGUAN').toUpperCase());
@@ -221,8 +221,8 @@ function buildExportHTML(ev: any, assignments: any[], pelatihOptions: any[] = []
 // ── WA Text builder ──────────────────────────────────────────────────────────
 function buildWAText(ev: any): string {
   const asgn   = ev.assignments || [];
-  const isMK   = ev.tipe_event === 'Misa_Khusus';
-  const nSlots = isMK ? (ev.jumlah_misa || 1) : 4;
+  const isMK   = (ev.tipe_event === 'Misa_Khusus' || parseSlotScheduleUniversal(ev.draft_note).length > 0);
+  const nSlots = massSlots(ev).length;
   const bySlot: Record<number, any[]> = {};
   for (let s = 1; s <= nSlots; s++) bySlot[s] = asgn.filter((a: any) => a.slot_number === s);
   const latihan = trainingSessions(ev);
@@ -333,9 +333,9 @@ function buildCombinedHTML(eventsWithAssignments: Array<{ ev: any; assignments: 
   let allRows = '';
 
   eventsWithAssignments.forEach(({ ev, assignments }, evIdx) => {
-    const isMisaKhusus = ev.tipe_event === 'Misa_Khusus';
+    const isMisaKhusus = (ev.tipe_event === 'Misa_Khusus' || parseSlotScheduleUniversal(ev.draft_note).length > 0);
     const schedule     = isMisaKhusus ? parseSlotSchedule(ev.draft_note, ev.tanggal_tugas) : [];
-    const nSlots       = isMisaKhusus ? Math.max(ev.jumlah_misa || 1, schedule.length) : 4;
+    const nSlots = massSlots(ev).length;
     const bySlot: Record<number, any[]> = {};
     for (let s = 1; s <= nSlots; s++) bySlot[s] = assignments.filter(a => a.slot_number === s);
 

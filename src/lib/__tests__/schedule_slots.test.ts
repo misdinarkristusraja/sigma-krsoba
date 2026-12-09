@@ -3,8 +3,29 @@ import {
   effectiveDate,
   slotLabel,
   parseSlotScheduleUniversal,
+  massSlots,
+  serializeMassSlots,
   WEEKEND_SLOT_INFO,
 } from '../swapUtils';
+
+it('uses a single explicitly scheduled Sunday Mass as slot one', () => {
+  const note = 'Jam: Slot 1: 09:15|2026-12-06';
+  expect(effectiveDate('2026-12-06', 1, 'Mingguan', note)).toBe('2026-12-06');
+  expect(slotLabel(1, 'Mingguan', note)).toBe('Misa 1 (09.15) · 2026-12-06');
+  expect(parseSlotScheduleUniversal(note + ' | Slot 2: 17.30', '2026-12-06')).toHaveLength(2);
+});
+
+it('round-trips separate dates, times and staffing quotas for each Mass', () => {
+  const slots = [
+    { slot: 1, tanggal: '2026-12-24', jam: '23.30', quota: 12 },
+    { slot: 2, tanggal: '2026-12-25', jam: '06.00', quota: 6 },
+  ];
+  const draft_note = serializeMassSlots(slots);
+  expect(massSlots({ tipe_event: 'Mingguan', tanggal_tugas: '2026-12-25', draft_note })).toEqual(slots);
+  const calendar = generateICS([{ event_id: 'event', slot_number: 1, events: { tanggal_tugas: '2026-12-25', tipe_event: 'Mingguan', draft_note } }]);
+  expect(calendar).toContain('DTSTART;TZID=Asia/Jakarta:20261224T233000');
+  expect(calendar).toContain('DTEND;TZID=Asia/Jakarta:20261225T013000');
+});
 import { generateICS } from '../calendarExport';
 
 describe('Scheduling Slot & Date Logic', () => {

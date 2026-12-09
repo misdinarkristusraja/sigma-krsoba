@@ -1,4 +1,5 @@
-import { effectiveDate, slotLabel as getSlotLabel } from './swapUtils';
+import { nextDate } from './jakartaDate';
+import { massSlots, slotLabel as getSlotLabel } from './swapUtils';
 import { trainingSessions, type TrainingSession } from './trainingSessions';
 
 interface ICSEvent {
@@ -104,15 +105,13 @@ export function generateICS(assignments: AssignmentForICS[], userName = ''): str
     const name     = ev.perayaan || ev.nama_event || 'Misa';
     const slot     = a.slot_number || 1;
     const slotLabelText = getSlotLabel(slot, ev.tipe_event, ev.draft_note, ev.tanggal_tugas);
-    const slotDate = effectiveDate(ev.tanggal_tugas, slot, ev.tipe_event);
-
-    if (slotDate) {
-      const timeMap: Record<number, string> = { 1: '17:30', 2: '06:00', 3: '08:00', 4: '17:30' };
-      const startTime = timeMap[slot] || '07:00';
-      const [sh, sm]  = startTime.split(':').map(Number);
-      const endHour   = pad(sh + 2);
-      const dtstart   = toICSDateTime(slotDate, startTime);
-      const dtend     = toICSDateTime(slotDate, `${endHour}:${pad(sm)}`);
+    const scheduled = massSlots(ev).find(entry => entry.slot === slot);
+    if (scheduled?.tanggal) {
+      const [sh, sm] = scheduled.jam.split(/[.:]/).map(Number);
+      const endHour = sh + 2;
+      const dtstart = toICSDateTime(scheduled.tanggal, scheduled.jam);
+      const endDate = endHour >= 24 ? nextDate(scheduled.tanggal) : scheduled.tanggal;
+      const dtend = toICSDateTime(endDate, pad(endHour % 24) + ':' + pad(sm));
 
       events.push(icsEvent({
         uid:         `sigma-tugas-${a.event_id}-${slot}-${Date.now()}`,

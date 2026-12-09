@@ -3,34 +3,10 @@ import { Check, X, UserCheck, AlertTriangle, Plus, Trash2, CalendarDays } from '
 import { supabase as supabaseTyped } from '@/lib/supabase';
 const supabase = supabaseTyped as any;
 import { formatDate } from '@/lib/utils';
+import { massSlots, parseSlotScheduleUniversal, serializeMassSlots, slotLabel, type ParsedSlotSchedule } from '@/lib/swapUtils';
 import toast from 'react-hot-toast';
 
-const SLOT_INFO: Record<number, { time: string; label: string; jam: string }> = {
-  1: { time: 'Sabtu 17:30',  label: 'Sabtu Sore',    jam: '17.30' },
-  2: { time: 'Minggu 06:00', label: 'Minggu Pagi I',  jam: '06.00' },
-  3: { time: 'Minggu 08:00', label: 'Minggu Pagi II', jam: '08.00' },
-  4: { time: 'Minggu 17:30', label: 'Minggu Sore',   jam: '17.30' },
-};
 const WARNA_OPTIONS  = ['Hijau','Merah','Putih','Ungu','MerahMuda','Hitam'];
-
-function parseMKSchedule(draftNote: string | null, fallback: string) {
-  if (!draftNote) return [];
-  // Format: "Jam: Slot 1: 07.00|2026-12-25 | Slot 2: 07.00|2026-12-25"
-  // Use matchAll on whole string to capture slot+jam+tanggal in one pass
-  const results: { slot: number; jam: string; tanggal: string }[] = [];
-  const re = /Slot\s+(\d+):\s*([\d.]+)\|(\d{4}-\d{2}-\d{2})/gi;
-  for (const m of draftNote.matchAll(re)) {
-    results.push({ slot: Number(m[1]), jam: m[2] || '07.00', tanggal: m[3] || fallback });
-  }
-  // Fallback: slots without date
-  if (!results.length) {
-    const re2 = /Slot\s+(\d+):\s*([\d.]+)/gi;
-    for (const m of draftNote.matchAll(re2)) {
-      results.push({ slot: Number(m[1]), jam: m[2] || '07.00', tanggal: fallback });
-    }
-  }
-  return results;
-}
 
 // --- Komponen EditPetugasSection dari file asli ---
 function EditPetugasSection({ ev, onSaved }: { ev: any, onSaved: () => void }) {
@@ -41,7 +17,7 @@ function EditPetugasSection({ ev, onSaved }: { ev: any, onSaved: () => void }) {
   const [saving,  setSaving]  = useState(false);
   const [loaded,  setLoaded]  = useState(false);
 
-  const nSlots = ev.tipe_event === 'Misa_Khusus' ? (ev.jumlah_misa || 1) : 4;
+  const nSlots = massSlots(ev).length;
 
   React.useEffect(() => {
     if (!ev?.id || loaded) return;
@@ -104,7 +80,7 @@ function EditPetugasSection({ ev, onSaved }: { ev: any, onSaved: () => void }) {
         <UserCheck size={15} className="text-green-600"/> Edit Petugas per Slot
       </h4>
       {Array.from({length: nSlots}, (_,i) => i+1).map(slot => {
-        const info = (SLOT_INFO as any)[slot] || SLOT_INFO[1];
+        const label = slotLabel(slot, ev.tipe_event, ev.draft_note, ev.tanggal_tugas);
         const selected = assigns[slot] || [];
         const q = (search[slot] || '').toLowerCase();
         const filtered = members.filter(m =>
@@ -120,7 +96,7 @@ function EditPetugasSection({ ev, onSaved }: { ev: any, onSaved: () => void }) {
               <button type="button"
                 onClick={() => setOpen((p: any) => ({...p, [slot]: !p[slot]}))}
                 className="flex-1 text-left flex items-center justify-between">
-                <span className="text-xs font-bold text-gray-700 dark:text-slate-200">{info.time}</span>
+                <span className="text-xs font-bold text-gray-700 dark:text-slate-200">{label}</span>
                 <span className="text-xs text-gray-500 dark:text-slate-400 mr-3">
                   {selected.length} / {curLimit} Terisi ▾
                 </span>
@@ -400,19 +376,12 @@ export function EditEventModal({ editEvent, setEditEvent, picOptions, loadEvents
 
   const [localPics, setLocalPics] = useState<any[]>(editEvent.event_pics || []);
   const [savingPics, setSavingPics] = useState(false);
+  const [slots, setSlots] = useState<ParsedSlotSchedule[]>(() => massSlots(editEvent));
+  const [slotsChanged, setSlotsChanged] = useState(false);
 
   const isMK    = editEvent.tipe_event === 'Misa_Khusus';
-  const nSlots  = isMK ? (editEvent.jumlah_misa || 1) : 4;
-
-  // For Misa Khusus: derive slot labels from draft_note jam
-  const mkSched = isMK ? parseMKSchedule(editEvent.draft_note, editEvent.tanggal_tugas) : [];
-  function getSlotLabel(slot: number): string {
-    if (isMK) {
-      const sc = mkSched.find(s => s.slot === slot);
-      return `Misa ${slot}${sc ? ` · ${sc.jam}` : ''}${sc?.tanggal ? ` (${sc.tanggal})` : ''}`;
-    }
-    return SLOT_INFO[slot]?.time || `Misa ${slot}`;
-  }
+  const nSlots = massSlots(editEvent).length;
+  const getSlotLabel = (slot: number) => slotLabel(slot, editEvent.tipe_event, editEvent.draft_note, editEvent.tanggal_tugas);
 
   async function handleSaveAll() {
     if (isMK && (!Number.isInteger(editEvent.min_sesi_latihan) || editEvent.min_sesi_latihan < 1)) {
@@ -421,9 +390,20 @@ export function EditEventModal({ editEvent, setEditEvent, picOptions, loadEvents
     }
     setSavingPics(true);
     try {
+      let fields;
+      if (slotsChanged) {
+        const highestOccupied = Math.max(0, ...(editEvent.assignments || []).map((a: any) => a.slot_number), ...localPics.map(p => p.slot));
+        if (slots.length < highestOccupied) throw new Error('Pindahkan petugas dan PIC sebelum menghapus misa.');
+        fields = {
+          draft_note: [parseSlotScheduleUniversal(editEvent.draft_note).length ? '' : editEvent.draft_note, serializeMassSlots(slots)].filter(Boolean).join('\n'),
+          jumlah_misa: slots.length,
+          tanggal_tugas: [...slots.map(slot => slot.tanggal), ...(editEvent.tipe_event === 'Mingguan' ? [editEvent.tanggal_tugas] : [])].sort().pop(),
+        };
+      }
       // Save PICs first (before saveEditEvent unmounts modal via setEditEvent(null))
       const eventId = editEvent.id;
-      await supabase.from('event_pics').delete().eq('event_id', eventId);
+      const { error: deleteError } = await supabase.from('event_pics').delete().eq('event_id', eventId);
+      if (deleteError) throw deleteError;
       const toInsert = localPics.filter(p => p.nama && p.nama.trim());
       if (toInsert.length) {
         const { error: picErr } = await supabase.from('event_pics').insert(
@@ -432,7 +412,7 @@ export function EditEventModal({ editEvent, setEditEvent, picOptions, loadEvents
         if (picErr) throw picErr;
       }
       // Then save event fields + close modal
-      await saveEditEvent();
+      await saveEditEvent(fields);
       toast.success('Disimpan!');
     } catch (e: any) {
       setSavingPics(false);
@@ -453,6 +433,39 @@ export function EditEventModal({ editEvent, setEditEvent, picOptions, loadEvents
             <input className="input" value={editEvent.perayaan||''}
               onChange={e=>setEditEvent((v:any)=>({...v, perayaan:e.target.value, nama_event:e.target.value.toUpperCase()}))}/>
           </div>
+          {editEvent.is_draft && (
+            <fieldset className="space-y-2">
+              <legend className="label">Jadwal Misa</legend>
+              <label className="label">
+                Jumlah misa
+                <select className="input" value={slots.length} onChange={e => {
+                  const length = Number(e.target.value);
+                  setSlots(Array.from({ length }, (_, i) => slots[i] || { slot: i + 1, tanggal: editEvent.tanggal_tugas, jam: '07.00' }));
+                  setSlotsChanged(true);
+                }}>
+                  {[1, 2, 3, 4].map(count => <option key={count}>{count}</option>)}
+                </select>
+              </label>
+              {slots.map((slot, index) => {
+                const update = (patch: Partial<ParsedSlotSchedule>) => {
+                  setSlots(values => values.map((entry, i) => i === index ? { ...entry, ...patch } : entry));
+                  setSlotsChanged(true);
+                };
+                return <div key={slot.slot} className="grid gap-2 grid-cols-2 sm:grid-cols-3">
+                  <label className="label">Tanggal Misa {slot.slot}
+                    <input type="date" className="input" value={slot.tanggal} onChange={e => update({ tanggal: e.target.value })} />
+                  </label>
+                  <label className="label">Jam Misa {slot.slot}
+                    <input type="time" className="input" value={slot.jam.replace('.', ':')} onChange={e => update({ jam: e.target.value })} />
+                  </label>
+                  <label className="label">Kuota Misa {slot.slot}
+                    <input type="number" min="1" max="30" className="input" value={slot.quota ?? editEvent.jumlah_petugas ?? 8}
+                      onChange={e => update({ quota: Number(e.target.value) })} />
+                  </label>
+                </div>;
+              })}
+            </fieldset>
+          )}
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="label">Warna Liturgi</label>
@@ -509,11 +522,13 @@ export function EditEventModal({ editEvent, setEditEvent, picOptions, loadEvents
             ))}
           </div>
         </div>
-        <div className="mb-5">
-          <label className="label">Catatan Draft</label>
-          <textarea className="input h-16 resize-none" value={editEvent.draft_note||''}
-            onChange={e=>setEditEvent((v:any)=>({...v, draft_note:e.target.value}))}/>
-        </div>
+        {!parseSlotScheduleUniversal(editEvent.draft_note).length && (
+          <div className="mb-5">
+            <label className="label" htmlFor="draft-note">Catatan Draft</label>
+            <textarea id="draft-note" className="input h-16 resize-none" value={editEvent.draft_note || ''}
+              onChange={e => setEditEvent((v: any) => ({ ...v, draft_note: e.target.value }))} />
+          </div>
+        )}
         <EditPetugasSection ev={editEvent} onSaved={()=>{setEditEvent(null);loadEvents();}}/>
         <div className="flex gap-2 mt-4">
           <button onClick={handleSaveAll} disabled={savingPics} className="btn-primary flex-1 gap-2">

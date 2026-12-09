@@ -1,29 +1,16 @@
 import React from 'react';
 import { UserCheck, AlertTriangle } from 'lucide-react';
 import { formatDate, tagDuplicateNames, getPicsForSlot } from '@/lib/utils';
-import { effectiveDate, parseSlotScheduleUniversal } from '@/lib/swapUtils';
-
-const SLOT_INFO: Record<number, { time: string; label: string; jam: string }> = {
-  1: { time: 'Sabtu 17:30',  label: 'Sabtu Sore',    jam: '17.30' },
-  2: { time: 'Minggu 06:00', label: 'Minggu Pagi I',  jam: '06.00' },
-  3: { time: 'Minggu 08:00', label: 'Minggu Pagi II', jam: '08.00' },
-  4: { time: 'Minggu 17:30', label: 'Minggu Sore',   jam: '17.30' },
-};
-const PETUGAS_PER_SLOT = 8;
-
-function parseSlotSchedule(draftNote: string | null, fallback: string) {
-  return parseSlotScheduleUniversal(draftNote, fallback);
-}
+import { massSlots, slotLabel } from '@/lib/swapUtils';
 
 interface AssignmentMatrixProps {
   ev: any;
 }
 
 export function AssignmentMatrix({ ev }: AssignmentMatrixProps) {
-  const isMK     = ev.tipe_event === 'Misa_Khusus';
-  const nSlots   = isMK ? (ev.jumlah_misa || 1) : 4;
-  const asgn     = ev.assignments || [];
-  const slotSched = isMK ? parseSlotSchedule(ev.draft_note, ev.tanggal_tugas) : [];
+  const slots = massSlots(ev);
+  const nSlots = slots.length;
+  const asgn = ev.assignments || [];
 
   const nameTag = tagDuplicateNames(
     asgn.map((a: any) => a.users).filter(Boolean).map((u: any) => ({ ...u, id: u.nickname || '' }))
@@ -31,30 +18,21 @@ export function AssignmentMatrix({ ev }: AssignmentMatrixProps) {
 
   return (
     <div className={`grid gap-3 ${nSlots <= 2 ? 'grid-cols-2' : nSlots === 3 ? 'grid-cols-3' : 'grid-cols-2 xl:grid-cols-4'}`}>
-      {Array.from({ length: nSlots }, (_, i) => i + 1).map(slot => {
+      {slots.map(({ slot, tanggal, quota }) => {
         const people   = asgn.filter((a: any) => a.slot_number === slot);
         const slotPics = getPicsForSlot(ev.event_pics, slot);
         const picNames = slotPics.map((p: any) => p.nama).join(' & ') || null;
         const hpA      = slotPics[0]?.hp || null;
 
-        let jamLabel: string;
-        let tglLabel: string;
-        if (isMK) {
-          const sc = slotSched.find(s => s.slot === slot);
-          jamLabel = `Misa ${slot} · ${sc?.jam || '07.00'}`;
-          tglLabel = sc?.tanggal ? formatDate(sc.tanggal, 'dd MMM yyyy') : '';
-        } else {
-          const info = SLOT_INFO[slot];
-          jamLabel   = info ? `${info.label} (${info.jam})` : `Misa ${slot}`;
-          const effDate = effectiveDate(ev.tanggal_tugas, slot, ev.tipe_event);
-          tglLabel   = effDate ? formatDate(effDate, 'EEEE, dd MMM') : '';
-        }
+        const jamLabel = slotLabel(slot, ev.tipe_event, ev.draft_note);
+        const tglLabel = tanggal ? formatDate(tanggal, 'EEEE, dd MMM') : '';
 
         return (
           <div key={slot} className="bg-gray-50 dark:bg-slate-800/90 rounded-xl p-3 space-y-2 border border-gray-100 dark:border-slate-700">
             <div className="pb-2 border-b border-gray-200/70 dark:border-slate-700">
               <p className="text-xs font-bold text-gray-700 dark:text-slate-200">{jamLabel}</p>
               <p className="text-[10px] text-gray-500 dark:text-slate-400">{tglLabel}</p>
+              {ev.is_draft && <p className="text-xs text-gray-500">{people.length} / {quota ?? ev.jumlah_petugas ?? 8} petugas</p>}
               {picNames ? (
                 <div className="mt-1">
                   <p className="text-[11px] text-brand-700 dark:text-amber-400 flex items-center gap-1 font-medium">
@@ -83,8 +61,8 @@ export function AssignmentMatrix({ ev }: AssignmentMatrixProps) {
                   </div>
                 ))
               }
-              {people.length > 0 && people.length < PETUGAS_PER_SLOT && (
-                <p className="text-[10px] text-orange-400 mt-1">+{PETUGAS_PER_SLOT - people.length} kosong</p>
+              {people.length > 0 && people.length < 8 && (
+                <p className="text-[10px] text-orange-400 mt-1">+{8 - people.length} kosong</p>
               )}
             </div>
           </div>

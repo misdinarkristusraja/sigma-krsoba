@@ -39,6 +39,7 @@ type Row = {
     nama_event: string;
     perayaan: string;
     tipe_event: string;
+    draft_note?: string;
     tanggal_tugas: string;
     tanggal_latihan: string | null;
     warna_liturgi: string;
@@ -83,7 +84,7 @@ export default function JadwalSayaPage() {
           .select(`
             id, slot_number,
             event:events(
-              id, nama_event, perayaan, tipe_event,
+              id, nama_event, perayaan, tipe_event, draft_note,
               tanggal_tugas, tanggal_latihan, latihan_hari_alt, tanpa_latihan, warna_liturgi,
               latihan_times, event_latihan(id,tanggal,jam,lokasi),
               event_pics(slot, nama, hp, urutan)
@@ -102,12 +103,12 @@ export default function JadwalSayaPage() {
         .filter((r: any) => r.event && r.event.tipe_event !== 'Misa_Harian')
         .filter((r: any) => {
           if (filter === 'semua') return true;
-          const eff = effectiveDate(r.event?.tanggal_tugas, r.slot_number, r.event?.tipe_event);
+          const eff = effectiveDate(r.event?.tanggal_tugas, r.slot_number, r.event?.tipe_event, r.event?.draft_note);
           return !!(eff && eff >= today);
         })
         .sort((a: any, b: any) => {
-          const effA = effectiveDate(a.event?.tanggal_tugas, a.slot_number, a.event?.tipe_event) || '';
-          const effB = effectiveDate(b.event?.tanggal_tugas, b.slot_number, b.event?.tipe_event) || '';
+          const effA = effectiveDate(a.event?.tanggal_tugas, a.slot_number, a.event?.tipe_event, a.event?.draft_note) || '';
+          const effB = effectiveDate(b.event?.tanggal_tugas, b.slot_number, b.event?.tipe_event, b.event?.draft_note) || '';
           return effA.localeCompare(effB);
         });
 
@@ -216,8 +217,8 @@ export default function JadwalSayaPage() {
         if (picUser) {
           picUserId = picUser.id;
           const hp = picUser.hp_anak || picUser.hp_ortu || '';
-          const effDate = effectiveDate(ev.tanggal_tugas, slot, ev.tipe_event) || ev.tanggal_tugas;
-          const labelSlot = slotLabel(slot, ev.tipe_event);
+          const effDate = effectiveDate(ev.tanggal_tugas, slot, ev.tipe_event, ev.draft_note) || ev.tanggal_tugas;
+          const labelSlot = slotLabel(slot, ev.tipe_event, ev.draft_note, ev.tanggal_tugas);
           picWaLink = buildWALink(hp,
             `Halo ${picNick}, saya ${profile?.nama_panggilan} ingin tukar jadwal ` +
             `${ev.perayaan || ev.nama_event} (${formatTgl(effDate)}) ${labelSlot}. ` +
@@ -320,7 +321,7 @@ export default function JadwalSayaPage() {
               {rows.map(row => {
                 const ev = row.event;
                 if (!ev) return null;
-                const effDate   = effectiveDate(ev.tanggal_tugas, row.slot_number, ev.tipe_event) || ev.tanggal_tugas;
+                const effDate   = effectiveDate(ev.tanggal_tugas, row.slot_number, ev.tipe_event, ev.draft_note) || ev.tanggal_tugas;
                 const isPast    = effDate < today;
                 const isExpand  = expanded.has(row.id);
                 const warna     = WARNA_DOT[ev.warna_liturgi] || 'bg-gray-100 text-gray-600';
@@ -372,7 +373,7 @@ export default function JadwalSayaPage() {
                         <span className={`inline-flex items-center justify-center px-2.5 py-1 rounded-full text-xs font-semibold ${
                           isPast ? 'bg-gray-100 text-gray-400' : 'bg-brand-100 text-brand-800'
                         }`}>
-                          {slotLabel(row.slot_number, ev.tipe_event)}
+                          {slotLabel(row.slot_number, ev.tipe_event, ev.draft_note, ev.tanggal_tugas)}
                         </span>
                       </td>
 
@@ -415,7 +416,7 @@ export default function JadwalSayaPage() {
                             {/* PIC slot ini */}
                             <div>
                               <p className="text-xs font-semibold text-gray-500 uppercase mb-1">
-                                PIC {slotLabel(row.slot_number, ev.tipe_event)}
+                                PIC {slotLabel(row.slot_number, ev.tipe_event, ev.draft_note, ev.tanggal_tugas)}
                               </p>
                               {picName ? (
                                 <div>
@@ -445,7 +446,7 @@ export default function JadwalSayaPage() {
                                   if (!name) return null;
                                   return (
                                     <p key={s} className="text-xs text-gray-600">
-                                      <span className="font-semibold text-gray-700">{slotLabel(s, ev.tipe_event)}:</span> {name}
+                                      <span className="font-semibold text-gray-700">{slotLabel(s, ev.tipe_event, ev.draft_note, ev.tanggal_tugas)}:</span> {name}
                                     </p>
                                   );
                                 })}
@@ -576,7 +577,7 @@ export default function JadwalSayaPage() {
             <div className="bg-gray-50 rounded-xl p-3 mb-4 text-sm">
               <p className="font-semibold text-gray-800">{swapRow.event.perayaan || swapRow.event.nama_event}</p>
               <p className="text-xs text-gray-500 mt-0.5">
-                {formatTgl(effectiveDate(swapRow.event.tanggal_tugas, swapRow.slot_number, swapRow.event.tipe_event) || swapRow.event.tanggal_tugas)} · {slotLabel(swapRow.slot_number, swapRow.event.tipe_event)}
+                {formatTgl(effectiveDate(swapRow.event.tanggal_tugas, swapRow.slot_number, swapRow.event.tipe_event, swapRow.event.draft_note) || swapRow.event.tanggal_tugas)} · {slotLabel(swapRow.slot_number, swapRow.event.tipe_event, swapRow.event.draft_note, swapRow.event.tanggal_tugas)}
               </p>
             </div>
             <div>
