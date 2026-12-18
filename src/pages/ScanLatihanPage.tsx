@@ -6,6 +6,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { parseQRValue } from '../lib/utils';
 import { scanIdentityMatches } from '../lib/scanIdentity';
 import { jakartaDate } from '../lib/jakartaDate';
+import { activeTrainingCandidates } from '../lib/trainingSelection';
 import {
   CheckCircle, XCircle, Camera, QrCode, Keyboard,
   User, ChevronDown, Loader2, CalendarDays, Star,
@@ -50,9 +51,10 @@ export default function ScanLatihanPage() {
     (async () => {
       setLoadingSetup(true);
       const { data, error } = await supabase.from('events')
-        .select('id, nama_event, perayaan, tanggal_tugas, tipe_event, is_draft')
+        .select('id, nama_event, perayaan, tanggal_tugas, tipe_event, is_draft, tanpa_latihan')
         .eq('is_draft', false)
         .not('tipe_event', 'eq', 'Misa_Harian')
+        .gte('tanggal_tugas', jakartaDate(new Date()))
         .in('status_event', ['Akan_Datang', 'Berlangsung'])
         .order('tanggal_tugas', { ascending: true })
         .limit(100);
@@ -71,8 +73,9 @@ export default function ScanLatihanPage() {
     setLoadingSessions(true);
     (async () => {
       const { data, error } = await supabase.from('event_latihan')
-        .select('id, tanggal, jam, lokasi, catatan')
+        .select('id, event_id, tanggal, jam, lokasi, catatan')
         .eq('event_id', selectedEvent.id)
+        .eq('tanggal', jakartaDate(new Date()))
         .order('tanggal', { ascending: true });
       if (cancelled) return;
       setLoadingSessions(false);
@@ -176,6 +179,11 @@ export default function ScanLatihanPage() {
     const currentSesi = selectedSesiRef.current;
     if (!currentEvent || !currentSesi) {
       toast.error('Pilih event dan sesi latihan dulu');
+      return;
+    }
+    if (!activeTrainingCandidates([currentEvent], [currentSesi], new Date(), 480)
+      .some(candidate => candidate.sessionId === currentSesi.id)) {
+      showResult({ status: 'error', message: 'Sesi latihan ini tidak aktif. Pilih sesi yang sedang berlangsung.' });
       return;
     }
 

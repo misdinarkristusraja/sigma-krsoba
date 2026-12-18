@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { selectTrainingEvent, selectTrainingCandidate } from '../trainingSelection';
+import { activeTrainingCandidates, selectTrainingEvent, selectTrainingCandidate } from '../trainingSelection';
 
 describe('selectTrainingEvent', () => {
   it('chooses the only matching assigned event', () => {
@@ -16,4 +16,27 @@ describe('selectTrainingEvent', () => {
     expect(selectTrainingCandidate([{ eventId: 'a', sessionId: 's1' }, { eventId: 'a', sessionId: 's2' }], ['a'])).toBeNull();
     expect(selectTrainingCandidate([{ eventId: 'a', sessionId: 's1' }], ['a'])).toEqual({ eventId: 'a', sessionId: 's1' });
   });
+});
+
+it('excludes earlier sessions, closed events, and events without training before using assignments', () => {
+  const events = [
+    { id: 'old-session', tanggal_tugas: '2026-12-20' },
+    { id: 'closed-event', tanggal_tugas: '2026-12-13' },
+    { id: 'no-training', tanggal_tugas: '2026-12-20', tanpa_latihan: true },
+    { id: 'next-mass', tanggal_tugas: '2026-12-20' },
+  ];
+  const sessions = events.map(({ id }) => ({
+    event_id: id, id: 'session-' + id, tanggal: '2026-12-18', jam: id === 'old-session' ? '08:00' : '18:00',
+  }));
+  const candidates = activeTrainingCandidates(events, sessions, new Date('2026-12-18T18:00:00+07:00'), 480);
+  expect(candidates.map(candidate => candidate.eventId)).toEqual(['next-mass']);
+  expect(selectTrainingCandidate(candidates, ['old-session'])?.eventId).toBe('next-mass');
+});
+
+it('keeps a Friday training session linked to its upcoming Sunday Mass', () => {
+  const event = { id: 'next-sunday', tanggal_tugas: '2026-12-20', tanggal_latihan: '2026-12-18', latihan_times: ['18.00'] };
+  const candidates = activeTrainingCandidates([event], [], new Date('2026-12-18T17:45:00+07:00'), 480);
+  expect(candidates.map(candidate => candidate.eventId)).toEqual(['next-sunday']);
+  expect(activeTrainingCandidates([{ ...event, latihan_hari_alt: '2026-12-18' }], [],
+    new Date('2026-12-18T17:45:00+07:00'), 480)).toHaveLength(1);
 });

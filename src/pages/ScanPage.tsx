@@ -5,7 +5,7 @@ const supabase = supabaseTyped as any;
 import { useAuth } from '../contexts/AuthContext';
 import { parseQRValue } from '../lib/utils';
 import { massSlots, slotLabel } from '../lib/swapUtils';
-import { selectTrainingCandidate } from '../lib/trainingSelection';
+import { activeTrainingCandidates, SCAN_BEFORE_MIN, SCAN_AFTER_MIN, scanTimeMinutes, selectTrainingCandidate } from '../lib/trainingSelection';
 import { jakartaDate, nextDate, jakartaLocalToISO } from '../lib/jakartaDate';
 import { Modal } from '../components/ui/Modal';
 import {
@@ -17,37 +17,6 @@ import toast from 'react-hot-toast';
 // ─── Konstanta ──────────────────────────────────────────────
 const AUTO_RETURN_SEC  = 4;
 const SCAN_COOLDOWN_MS = 60 * 60 * 1000; // anti-duplikat 60 menit
-
-// Window scan: H-1 jam s/d H+3 jam
-const WINDOW_BEFORE_MIN = 1 * 60;  // boleh scan 1 jam sebelum
-const WINDOW_AFTER_MIN  = 3 * 60;  // boleh scan 3 jam sesudah
-
-// Parse "HH:MM" atau "HH.MM" string → menit dari tengah malam
-function parseJamToMin(jam: string | null | undefined, fallback = 8 * 60): number {
-  if (!jam) return fallback;
-  const m = jam.match(/(\d{1,2})[.:](\d{2})/);
-  if (!m) return fallback;
-  return parseInt(m[1]) * 60 + parseInt(m[2]);
-}
-
-// ─── Helpers ────────────────────────────────────────────────
-function nowMinutesWIB() {
-  const now = new Date();
-  const wib = new Date(now.getTime() + 7 * 60 * 60 * 1000);
-  return wib.getUTCHours() * 60 + wib.getUTCMinutes();
-}
-
-// H-1 s/d H+2: now >= slot-60 && now <= slot+120
-function isInTimeWindow(slotMinutes: number) {
-  const now = nowMinutesWIB();
-  return now >= slotMinutes - WINDOW_BEFORE_MIN && now <= slotMinutes + WINDOW_AFTER_MIN;
-}
-
-// Ambil jam latihan dari event (latihan_times[0]) atau fallback ke default
-function getLatihanMin(ev: any, defaultMin: number): number {
-  if (ev.latihan_times?.length) return parseJamToMin(ev.latihan_times[0], defaultMin);
-  return defaultMin;
-}
 
 function dutyWindows(events: any[], dates: string[]) {
   return events.flatMap(event => massSlots(event)
@@ -61,11 +30,11 @@ function dutyWindows(events: any[], dates: string[]) {
 }
 
 function getNextWindowLabel(all: ReturnType<typeof dutyWindows>, now: number) {
-  // "belum masuk window" = slot - WINDOW_BEFORE_MIN masih di depan sekarang
-  const upcoming = all.filter(a => a.min - WINDOW_BEFORE_MIN > now).sort((a, b) => a.min - b.min);
+  // "belum masuk window" = slot - SCAN_BEFORE_MIN masih di depan sekarang
+  const upcoming = all.filter(a => a.min - SCAN_BEFORE_MIN > now).sort((a, b) => a.min - b.min);
   if (!upcoming.length) return null;
   const next = upcoming[0];
-  const diff = next.min - WINDOW_BEFORE_MIN - now;
+  const diff = next.min - SCAN_BEFORE_MIN - now;
   const hours = Math.floor(diff / 60);
   const mins  = diff % 60;
   return `${next.label} (lagi ${hours > 0 ? `${hours}j ` : ''}${mins}m)`;
@@ -81,11 +50,11 @@ export default function ScanPage() {
   const returnRef = useRef<ReturnType<typeof setInterval>|null>(null);
 
   // Default jam latihan dari system_config (fallback 08:00 = 480 min)
-  const [latihanDefaultMin, setLatihanDefaultMin] = useState(8 * 60);
+  const latihanDefaultMin = useRef(8 * 60);
   useEffect(() => {
     supabase.from('system_config').select('value').eq('key', 'latihan_jam_default').maybeSingle()
       .then(({ data }: { data: { value: string } | null }) => {
-        if (data?.value) setLatihanDefaultMin(parseJamToMin(data.value, 8 * 60));
+        if (data?.value) latihanDefaultMin.current = scanTimeMinutes(data.value) ?? 8 * 60;
       });
   }, []);
 
@@ -214,7 +183,7 @@ export default function ScanPage() {
 
     const { data: matchingEvents, error: eventError } = await supabase
       .from('events')
-      .select('id, nama_event, tipe_event, tanggal_tugas, tanggal_latihan, latihan_hari_alt, perayaan, draft_note, jumlah_misa, status_event, latihan_times, is_misa_besar, min_sesi_latihan, event_latihan(id)')
+      .select('id, nama_event, tipe_event, tanggal_tugas, tanggal_latihan, latihan_hari_alt, perayaan, draft_note, jumlah_misa, status_event, latihan_times, is_misa_besar, min_sesi_latihan, tanpa_latihan, event_latihan(id)')
       .or([
         'tanggal_tugas.in.(' + [yesterday, today, tomorrow, following].join(',') + ')',
         'tanggal_latihan.eq.' + today,
@@ -226,7 +195,7 @@ export default function ScanPage() {
       .order('tanggal_tugas', { ascending: true });
 
     const { data: sessions, error: sessionError } = await supabase.from('event_latihan')
-      .select('id,event_id,jam,events!inner(id,nama_event,tipe_event,tanggal_tugas,tanggal_latihan,latihan_hari_alt,perayaan,draft_note,jumlah_misa,status_event,latihan_times,is_misa_besar,min_sesi_latihan,is_draft,event_latihan(id))')
+      .select('id,event_id,tanggal,jam,events!inner(id,nama_event,tipe_event,tanggal_tugas,tanggal_latihan,latihan_hari_alt,perayaan,draft_note,jumlah_misa,status_event,latihan_times,is_misa_besar,min_sesi_latihan,tanpa_latihan,is_draft,event_latihan(id))')
       .eq('tanggal', today).eq('events.is_draft', false).in('events.status_event', ['Akan_Datang','Berlangsung']);
     if (eventError || sessionError) { showResult({ status:'error', message:'Gagal memuat jadwal latihan.', member }); return; }
     const todayEvents: any[] = [...(matchingEvents || [])];
@@ -236,7 +205,11 @@ export default function ScanPage() {
     }
 
     // 4. Validasi: ada event hari ini?
-    if (!todayEvents || todayEvents.length === 0) {
+    if (!todayEvents.length && parsed.type === 'latihan') {
+      showResult({ status: 'warning', message: 'Tidak ada sesi latihan yang aktif.', member });
+      return;
+    }
+    if (!todayEvents.length) {
       const msg = `Tidak ada event hari ini (${today}).`;
       const { data: recentEvents } = await supabase
         .from('events')
@@ -248,34 +221,17 @@ export default function ScanPage() {
       return;
     }
 
-    // 5. Cek apakah ini window latihan (hari = tanggal_latihan salah satu event)
-    const latihanEvents = todayEvents.filter((ev: any) =>
-      (sessions || []).some((session: any) => session.event_id === ev.id)
-      || (!(ev.event_latihan || []).length && (ev.tanggal_latihan === today || ev.latihan_hari_alt === today)));
-    const legacyAlternative = latihanEvents.filter((ev: any) =>
-      !(ev.event_latihan || []).length && ev.latihan_hari_alt === today);
-    if (legacyAlternative.length) {
-      const { data: legacyAssignments, error: legacyError } = await supabase.from('assignments')
-        .select('event_id').eq('user_id', member.id).in('event_id', legacyAlternative.map((ev: any) => ev.id));
-      if (legacyError) { showResult({ status:'error', message:'Gagal memeriksa jadwal latihan lama.', member }); return; }
-      if (legacyAssignments?.length) {
-        showResult({ status:'error', message:'Jadwal latihan alternatif belum memiliki sesi dan jam tersendiri. Minta pengurus melengkapi sesi latihan sebelum scan.', member });
-        return;
-      }
+    const trainingCandidates = activeTrainingCandidates(todayEvents, sessions || [], scannedAt, latihanDefaultMin.current);
+    const trainingOnly = parsed.type === 'latihan';
+    if (trainingOnly && !trainingCandidates.length) {
+      showResult({ status: 'warning', message: 'Tidak ada sesi latihan yang aktif. Periksa tanggal dan jam latihan.', member });
+      return;
     }
-    const isLatihanWindow = latihanEvents.some((ev: any) => {
-      const eventSessions = (sessions || []).filter((session: any) => session.event_id === ev.id);
-      return eventSessions.length
-        ? eventSessions.some((session: any) => isInTimeWindow(parseJamToMin(session.jam, latihanDefaultMin)))
-        : isInTimeWindow(getLatihanMin(ev, latihanDefaultMin));
-    });
-    const isLatihanScan = parsed.type === 'latihan' || isLatihanWindow;
 
     const windows = dutyWindows(todayEvents, [yesterday, today, tomorrow]);
     const scanMinute = Math.floor(+scannedAt / 60000);
-    const active = windows.filter(window =>
-      scanMinute >= window.min - WINDOW_BEFORE_MIN && scanMinute <= window.min + WINDOW_AFTER_MIN);
-    const activeWindows = [...new Set(active.map(window => window.label))];
+    const active = trainingOnly ? [] : windows.filter(window =>
+      scanMinute >= window.min - SCAN_BEFORE_MIN && scanMinute <= window.min + SCAN_AFTER_MIN);
     const dutyEvents = todayEvents.filter(event => active.some(window => window.event.id === event.id));
     const eventIds = [...new Set(active.map(window => window.event.id))];
     const [{ data: assignments, error: assignmentError }, { data: swaps, error: swapError }] = eventIds.length ? await Promise.all([
@@ -301,21 +257,17 @@ export default function ScanPage() {
         isAnomaly: match.isSwapReplace ? false : isAnomaly,
         isWalkIn: match.isSwapReplace,
         walkInReason: match.isSwapReplace ? 'Pengganti resmi (swap disetujui)' : null,
-        raw, activeWindows, forceNoAnomaly: match.isSwapReplace,
+        raw, activeWindows: [(match.event.perayaan || match.event.nama_event) + ' · ' + match.label],
+        forceScanType: match.isSwapReplace ? 'walkin_tugas' : 'tugas', forceNoAnomaly: match.isSwapReplace,
       }),
     }));
 
-    if (isLatihanScan && latihanEvents.length > 0) {
-      // ── JALUR LATIHAN: tidak perlu override, tidak perlu window ketat ──
+    if (trainingCandidates.length) {
+      const candidates = trainingCandidates;
+      const trainingEventIds = [...new Set(candidates.map(candidate => candidate.eventId))];
       const { data: assignments, error: assignmentError } = await supabase.from('assignments')
-        .select('id,event_id').eq('user_id', member.id).in('event_id', latihanEvents.map((ev: any) => ev.id));
+        .select('id,event_id').eq('user_id', member.id).in('event_id', trainingEventIds);
       if (assignmentError) { showResult({ status:'error', message:'Gagal memeriksa penugasan latihan.', member }); return; }
-      const candidates = latihanEvents.flatMap((event: any) => {
-        const eventSessions = (sessions || []).filter((session: any) => session.event_id === event.id);
-        if (eventSessions.length) return eventSessions.map((session: any) => ({ eventId: event.id, sessionId: session.id, event, jam: session.jam }));
-        return event.is_misa_besar || event.min_sesi_latihan > 1 ? [] : [{ eventId: event.id, sessionId: null, event, jam: null }];
-      });
-      if (!candidates.length) { showResult({ status:'error', message:'Tidak ada sesi latihan yang dapat dipilih untuk acara ini.', member }); return; }
       const selected = selectTrainingCandidate(candidates, (assignments || []).map((a: any) => a.event_id));
       const context = { member, parsed, raw, isAnomaly, candidates, assignments: assignments || [] };
       const recordTraining = async () => {
@@ -374,7 +326,7 @@ export default function ScanPage() {
       member: context.member, parsed: context.parsed, eventId, assignmentId: asgn?.id || null,
       isAnomaly: context.isAnomaly, isWalkIn: !isScheduled,
       walkInReason: isScheduled ? null : 'Hadir latihan (tidak dijadwalkan pada acara ini)',
-      raw: context.raw, activeWindows: ['Latihan'],
+      raw: context.raw, activeWindows: ['Latihan ' + (candidate.event.perayaan || candidate.event.nama_event)],
       forceScanType: isScheduled ? 'latihan' : 'walkin_latihan', forceNoAnomaly: !isScheduled,
     });
   }
@@ -439,8 +391,7 @@ export default function ScanPage() {
     const nowWIB = new Date(Date.now() + 7 * 3600 * 1000);
     const localStr = nowWIB.toISOString().slice(0, 16); // "YYYY-MM-DDTHH:mm"
     setOverride({ ...opts, scanTypeHint: hint });
-    const targetEvId = opts.events?.[0]?.id || '';
-    setOvEventId(targetEvId);
+    setOvEventId('');
     setOvDatetime(localStr);
     setOvReason('');
     setOvCustom('');
@@ -450,29 +401,36 @@ export default function ScanPage() {
     setOverrideTab('substitusi');
     setUnscannedMembers([]);
 
-    if (targetEvId) {
-      supabase.from('assignments')
-        .select('id, user_id, slot_number, users(id, nama_panggilan, lingkungan)')
-        .eq('event_id', targetEvId)
-        .then(({ data: asgData }: any) => {
-          if (asgData?.length) {
-            setUnscannedMembers(asgData.map((a: any) => ({
-              id: a.users?.id || a.user_id,
-              nama_panggilan: a.users?.nama_panggilan || 'Anggota',
-              lingkungan: a.users?.lingkungan || '',
-              slot: a.slot_number
-            })));
-          }
-        });
-    }
   }
+
+  useEffect(() => {
+    let cancelled = false;
+    setUnscannedMembers([]);
+    setOvReplacedUserId(null);
+    if (!ovEventId || !override) return;
+    supabase.from('assignments')
+      .select('user_id, slot_number, users(id, nama_panggilan, lingkungan)')
+      .eq('event_id', ovEventId)
+      .then(({ data, error }: any) => {
+        if (cancelled) return;
+        if (error) { toast.error('Gagal memuat petugas acara.'); return; }
+        setUnscannedMembers((data || []).map((row: any) => ({
+          id: row.users?.id || row.user_id,
+          nama_panggilan: row.users?.nama_panggilan || 'Anggota',
+          lingkungan: row.users?.lingkungan || '',
+          slot: row.slot_number,
+        })));
+      });
+    return () => { cancelled = true; };
+  }, [ovEventId, override]);
 
   // ── Konfirmasi override ─────────────────────────────────────
   async function doOverride(customReasonStr?: string, customReplacedId?: string) {
     if (!override) return;
     const finalReason = customReasonStr || (ovReason === 'Lainnya...' ? ovCustom.trim() : ovReason);
     if (!finalReason) { toast.error('Pilih atau isi alasan override'); return; }
-    if (!ovEventId)   { toast.error('Pilih event / acara yang sesuai'); return; }
+    const event = override.events.find(candidate => candidate.id === ovEventId);
+    if (!event) { toast.error('Pilih acara yang sesuai.'); return; }
 
     setOvSubmitting(true);
 
@@ -511,7 +469,7 @@ export default function ScanPage() {
     setOverride(null);
     showResult({
       status:  'warning',
-      message: `✓ Override — ${member.nama_panggilan}\n${finalReason}`,
+      message: `✓ ${member.nama_panggilan} · ${event.perayaan || event.nama_event}\n${finalReason}`,
       member,
       scanType,
       isOverride: true,
@@ -592,6 +550,8 @@ export default function ScanPage() {
       </div>
     </div>
   );
+
+  const overrideEvent = override?.events.find(event => event.id === ovEventId);
 
   // ─── RENDER ─────────────────────────────────────────────────
   return (
@@ -859,7 +819,7 @@ export default function ScanPage() {
                             <div className="text-[10px] text-gray-400">{m.lingkungan || 'Misdinar'}</div>
                           </div>
                           <span className="text-[10px] bg-purple-900 text-purple-200 px-1.5 py-0.5 rounded font-mono">
-                            {slotLabel(m.slot, override?.events?.[0]?.tipe_event)}
+                            {slotLabel(m.slot, overrideEvent?.tipe_event, overrideEvent?.draft_note, overrideEvent?.tanggal_tugas)}
                           </span>
                         </button>
                       ))}
@@ -989,7 +949,7 @@ export default function ScanPage() {
                   </div>
                 </div>
                 {result.activeWindows?.length > 0 && (
-                  <p className="text-green-400 text-xs mt-2">Window aktif: {result.activeWindows.join(', ')}</p>
+                  <p className="text-green-400 text-xs mt-2">Acara tercatat · {result.activeWindows.join(', ')}</p>
                 )}
               </div>
             )}
