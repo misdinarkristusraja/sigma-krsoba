@@ -8,6 +8,7 @@ export interface RotationRules {
   gapDays: number;
 }
 
+export const DUTY_PARTICIPANT_ROLES = ['Misdinar_Aktif', 'Misdinar_Retired', 'Pengurus'];
 export const ROTATION_KEY = 'duty_rotation';
 export const DEFAULT_ROTATION: RotationRules = { juniorTimes: ['06:00'], limit: 2, gapDays: 7 };
 const WINDOW_DAYS = 28;
@@ -98,7 +99,7 @@ export async function loadDutyRotation(db: any) {
   const [settings, members, rows] = await Promise.all([
     db.from('system_config').select('value').eq('key', ROTATION_KEY).maybeSingle(),
     fetchAllPages<Candidate>((from, to) => db.from('users').select('id, created_at, nama_panggilan, lingkungan').eq('status', 'Active')
-      .eq('is_suspended', false).in('role', ['Misdinar_Aktif', 'Misdinar_Retired']).order('id').range(from, to)),
+      .eq('is_suspended', false).in('role', DUTY_PARTICIPANT_ROLES).order('id').range(from, to)),
     fetchAllPages<{ user_id: string; slot_number: number; events: Parameters<typeof massSlots>[0] }>((from, to) =>
       db.from('assignments')
         .select('id, user_id, slot_number, events!inner(tanggal_tugas, tipe_event, draft_note, jumlah_misa)')

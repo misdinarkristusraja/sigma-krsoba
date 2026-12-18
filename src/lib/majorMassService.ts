@@ -6,6 +6,7 @@ import {
 } from '@/types/majorMass';
 import { calculateMemberScore, isSeniorMember } from './majorMassEngine';
 import { serializeMassSlots } from './swapUtils';
+import { DUTY_PARTICIPANT_ROLES } from './dutyRotation';
 import { fetchAllPages } from './pagination';
 
 /**
@@ -21,7 +22,7 @@ export async function fetchMajorMassPoolAndScores(
     .select('id, nickname, nama_lengkap, nama_panggilan, pendidikan, lingkungan')
     .eq('status', 'Active')
     .eq('is_suspended', false)
-    .in('role', ['Misdinar_Aktif', 'Misdinar_Retired']);
+    .in('role', DUTY_PARTICIPANT_ROLES);
 
   if (userError) throw userError;
   if (!users || users.length === 0) return [];

@@ -4,6 +4,7 @@ const supabase = supabaseTyped as any;
 import { useAuth } from '../contexts/AuthContext';
 import { formatDate, getLiturgyClass, LITURGY_COLORS } from '../lib/utils';
 import { effectiveDate, massSlots } from '../lib/swapUtils';
+import { DUTY_PARTICIPANT_ROLES } from '../lib/dutyRotation';
 import { trainingSessions } from '../lib/trainingSessions';
 import { getLiturgiByDate, getLiturgiByMonth, HARI_RAYA_NO_HARIAN, getFirstFriday, getSabtuImam } from '../lib/liturgiData2026';
 import { fetchGcatholicMonth, clearGcatholicCache } from '../lib/gcatholicUtils';
@@ -99,6 +100,8 @@ function parseRomoFromNote(draftNote: string | null): { nama: string; foto: stri
 // ═══════════════════════════════════════════════════════════════
 export function ScheduleDailyPage() {
   const { profile, isPengurus } = useAuth();
+  const canOptInAsPetugas = !!profile && profile.status === 'Active' && !profile.is_suspended
+    && (!isPengurus || profile.role === 'Pengurus');
 
   const [tab,      setTab]      = useState('jadwal');
   const [month,    setMonth]    = useState(new Date().getMonth() + 1);
@@ -497,7 +500,7 @@ export function ScheduleDailyPage() {
     try {
       setProgress({ label: 'Menyiapkan pool petugas...', current: 0, total: 1 });
       const padM = String(month).padStart(2, '0');
-      const [{ data: optins }, { data: tarakanita }, { data: pengurusPool }] = await Promise.all([
+      const [optinResult, tarakanitaResult, picResult] = await Promise.all([
         supabase.from('misa_harian_availability')
           .select('user_id, status, tanggal_tidak_bisa')
           .eq('tahun', year).eq('bulan', month)
@@ -505,7 +508,7 @@ export function ScheduleDailyPage() {
         supabase.from('users')
           .select('id, nickname, nama_panggilan, lingkungan, pendidikan')
           .eq('is_tarakanita', true).eq('status', 'Active').eq('is_suspended', false)
-          .in('role', ['Misdinar_Aktif','Misdinar_Retired']),
+          .in('role', DUTY_PARTICIPANT_ROLES),
         supabase.from('users')
           .select('id, nama_panggilan, hp_anak, hp_ortu')
           .in('role', ['Administrator','Pengurus'])
@@ -513,12 +516,18 @@ export function ScheduleDailyPage() {
           .eq('dapat_pic_harian', true)
           .order('nama_panggilan'),
       ]);
-      const { data: optinUsers } = optins?.length
+      const poolError = optinResult.error || tarakanitaResult.error || picResult.error;
+      if (poolError) throw poolError;
+      const { data: optins } = optinResult;
+      const { data: tarakanita } = tarakanitaResult;
+      const { data: pengurusPool } = picResult;
+      const { data: optinUsers, error: optinError } = optins?.length
         ? await supabase.from('users')
             .select('id, nickname, nama_panggilan, lingkungan, pendidikan')
             .in('id', optins.map((o: any) => o.user_id))
             .eq('status', 'Active').eq('is_suspended', false)
-        : { data: [] };
+        : { data: [], error: null };
+      if (optinError) throw optinError;
 
       const poolMap: Record<string,any> = {};
       [...(tarakanita||[]), ...(optinUsers||[])].forEach((u: any) => { poolMap[u.id] = u; });
@@ -881,7 +890,7 @@ export function ScheduleDailyPage() {
               {pubCount > 0  && <div className="badge-green flex items-center gap-1.5 px-3 py-1.5"><Globe size={13}/>{pubCount} published</div>}
             </div>
           )}
-          {!isPengurus && isOptinWindow && (
+          {canOptInAsPetugas && isOptinWindow && (
             <div className="bg-blue-50 dark:bg-slate-800 border border-blue-200 dark:border-slate-700 rounded-xl p-4 flex items-center gap-3 flex-wrap">
               <Bell size={18} className="text-blue-600 dark:text-blue-400 flex-shrink-0"/>
               <div className="flex-1">
@@ -1451,8 +1460,7 @@ export function ScheduleDailyPage() {
             ))}
           </div>
 
-          {/* Opt-in sendiri (non-pengurus) */}
-          {!isPengurus && (
+          {canOptInAsPetugas && (
             <div className="card">
               <h3 className="font-semibold text-gray-700 mb-3">Status Opt-in Kamu — {MONTHS[nextMonth-1]} {nextYear}</h3>
               <div className="flex gap-3 flex-wrap">

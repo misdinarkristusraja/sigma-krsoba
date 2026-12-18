@@ -4,6 +4,7 @@ const supabase = supabaseTyped as any;
 import { generateICS, downloadICS } from '../lib/calendarExport';
 import { useAuth } from '../contexts/AuthContext';
 import { formatDate, downloadCSV, toLocalISO } from '../lib/utils';
+import { DUTY_PARTICIPANT_ROLES } from '../lib/dutyRotation';
 import { toEventRecapRow } from '../lib/eventRecap';
 import { BarChart2, Download, TrendingUp, Calendar, RefreshCw, Info, Search, CheckCircle2 } from 'lucide-react';
 import { usePagination } from '../hooks/usePagination';
@@ -95,7 +96,7 @@ export default function RecapPage() {
     if (!isPengurus) return;
     supabase.from('users').select('id, nama_panggilan, lingkungan')
       .eq('status','Active')
-      .in('role', ['Misdinar_Aktif','Misdinar_Retired'])
+      .in('role', DUTY_PARTICIPANT_ROLES)
       .order('nama_panggilan')
       .then(({ data }: any) => setMembers(data || []));
   }, [isPengurus]);
@@ -134,7 +135,7 @@ export default function RecapPage() {
     if (!uid) return;
     setLoading(true);
 
-    const [{ data: assigns }, { data: scans }, { data: swapsData }, { data: userProfile }, { data: penggantiSwaps }, { data: eventRows, error: recapError }]: any[] = await Promise.all([
+    const [{ data: assigns }, { data: scans }, { data: swapsData }, { data: userProfile }, { data: eventRows, error: recapError }]: any[] = await Promise.all([
       supabase.from('assignments')
         .select('id, event_id, events(tanggal_tugas, tanggal_latihan, tipe_event, is_draft)')
         .eq('user_id', uid),
@@ -146,10 +147,6 @@ export default function RecapPage() {
         .select('assignment_id, status, created_at')
         .eq('requester_id', uid),
       supabase.from('users').select('role').eq('id', uid).single(),
-      supabase.from('swap_requests')
-        .select('id, status, assignments(events(tanggal_tugas))')
-        .eq('pengganti_id', uid)
-        .eq('status', 'Replaced'),
       supabase.from('rekap_poin_acara').select('*, events(nama_event, perayaan, tanggal_tugas)').eq('user_id', uid).order('week_start', { ascending: false }),
     ]);
     if (recapError) {
@@ -159,7 +156,7 @@ export default function RecapPage() {
     }
 
     const userRole = userProfile?.role || '';
-    const isStaff  = ['Administrator','Pengurus','Pelatih'].includes(userRole);
+    const isStaff  = ['Administrator','Pelatih'].includes(userRole);
 
     const filteredAssigns = (assigns || [])
       .filter((a: any) => a.events && a.events.tipe_event !== 'Misa_Harian' && !a.events.is_draft)
@@ -203,7 +200,7 @@ export default function RecapPage() {
     const { data: members } = await supabase.from('users')
       .select('id, nama_panggilan, lingkungan, pendidikan')
       .eq('status','Active')
-      .in('role', ['Misdinar_Aktif','Misdinar_Retired'])
+      .in('role', DUTY_PARTICIPANT_ROLES)
       .order('nama_panggilan');
     if (!members?.length) { setAllLoad(false); return; }
 

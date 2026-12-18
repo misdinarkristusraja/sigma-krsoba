@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import { Check, X, UserCheck, AlertTriangle, Plus, Trash2, CalendarDays } from 'lucide-react';
 import { supabase as supabaseTyped } from '@/lib/supabase';
 const supabase = supabaseTyped as any;
+import { DUTY_PARTICIPANT_ROLES } from '@/lib/dutyRotation';
+import { fetchAllPages } from '@/lib/pagination';
 import { formatDate } from '@/lib/utils';
 import { massSlots, parseSlotScheduleUniversal, serializeMassSlots, slotLabel, type ParsedSlotSchedule } from '@/lib/swapUtils';
 import toast from 'react-hot-toast';
@@ -15,35 +17,50 @@ function EditPetugasSection({ ev, onSaved }: { ev: any, onSaved: () => void }) {
   const [search,  setSearch]  = useState<any>({});
   const [open,    setOpen]    = useState<any>({});
   const [saving,  setSaving]  = useState(false);
-  const [loaded,  setLoaded]  = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  const [loadError, setLoadError] = useState(false);
+  const [originalAssignments, setOriginalAssignments] = useState<{ id: string; user_id: string; slot_number: number; position: number; users?: { nama_panggilan: string } }[]>([]);
 
   const nSlots = massSlots(ev).length;
 
   React.useEffect(() => {
     if (!ev?.id || loaded) return;
     (async () => {
-      const [{ data: mem }, { data: asgn }] = await Promise.all([
-        supabase.from('users').select('id, nickname, nama_panggilan, lingkungan, pendidikan')
-          .in('status', ['Active']).in('role', ['Misdinar_Aktif', 'Misdinar_Retired']).order('nama_panggilan'),
-        supabase.from('assignments').select('id, slot_number, user_id').eq('event_id', ev.id),
-      ]);
-      setMembers(mem || []);
-      const map: any = {};
-      for (let s = 1; s <= nSlots; s++) {
-        map[s] = (asgn || []).filter((a: any) => a.slot_number === s).map((a: any) => a.user_id);
+      try {
+        const [eligibleMembers, { data: assignments, error }] = await Promise.all([
+          fetchAllPages<{ id: string; nama_panggilan: string; nickname?: string; lingkungan?: string }>((from, to) =>
+            supabase.from('users').select('id, nickname, nama_panggilan, lingkungan, pendidikan')
+              .eq('status', 'Active').eq('is_suspended', false).in('role', DUTY_PARTICIPANT_ROLES)
+              .order('nama_panggilan').order('id').range(from, to)),
+          supabase.from('assignments').select('id, slot_number, user_id, position, users(nama_panggilan)')
+            .eq('event_id', ev.id).order('position'),
+        ]);
+        if (error) throw error;
+        setMembers(eligibleMembers);
+        setOriginalAssignments(assignments || []);
+        const bySlot: Record<number, string[]> = {};
+        for (const assignment of assignments || []) {
+          (bySlot[assignment.slot_number] ??= []).push(assignment.user_id);
+        }
+        setAssigns(bySlot);
+        setLoaded(true);
+      } catch {
+        setLoadError(true);
       }
-      setAssigns(map);
-      setLoaded(true);
     })();
   }, [ev?.id]);
 
   const [slotLimits, setSlotLimits] = useState<Record<number, number>>({});
 
   function toggleMember(slot: number, userId: string) {
-    const limit = slotLimits[slot] || ev.jumlah_petugas || 8;
+    const limit = slotLimits[slot] ?? massSlots(ev).find(entry => entry.slot === slot)?.quota ?? ev.jumlah_petugas ?? 8;
     setAssigns((prev: any) => {
       const cur = prev[slot] || [];
       const isAlreadySelected = cur.includes(userId);
+      if (!isAlreadySelected && Object.values<string[]>(prev).some(ids => ids.includes(userId))) {
+        toast.error('Petugas sudah dipilih untuk misa lain pada acara ini.');
+        return prev;
+      }
       if (!isAlreadySelected && cur.length >= limit) {
         toast.error(`Slot ini sudah mencapai batas target (${limit} orang, Maksimal 30).`);
         return prev;
@@ -59,19 +76,40 @@ function EditPetugasSection({ ev, onSaved }: { ev: any, onSaved: () => void }) {
 
   async function savePetugas() {
     setSaving(true);
-    await supabase.from('assignments').delete().eq('event_id', ev.id);
-    const rows: any[] = [];
-    for (let s = 1; s <= nSlots; s++) {
-      (assigns[s] || []).forEach((uid: string, i: number) => {
-        rows.push({ event_id: ev.id, user_id: uid, slot_number: s, position: i + 1 });
+    try {
+      const rows: { event_id: string; user_id: string; slot_number: number; position: number }[] = [];
+      for (let slot = 1; slot <= nSlots; slot++) {
+        (assigns[slot] || []).forEach((userId: string, i: number) => {
+          rows.push({ event_id: ev.id, user_id: userId, slot_number: slot, position: i + 1 });
+        });
+      }
+      const previousByUser = new Map(originalAssignments.map(row => [row.user_id, row]));
+      const changed = rows.filter(row => {
+        const previous = previousByUser.get(row.user_id);
+        return previous?.slot_number !== row.slot_number || previous.position !== row.position;
       });
+      if (changed.length) {
+        const { error } = await supabase.from('assignments').upsert(changed, { onConflict: 'event_id,user_id' });
+        if (error) throw error;
+      }
+
+      const selected = new Set(rows.map(row => row.user_id));
+      const removed = originalAssignments.filter(row => row.slot_number <= nSlots && !selected.has(row.user_id));
+      if (removed.length) {
+        const { error } = await supabase.from('assignments').delete().eq('event_id', ev.id)
+          .in('id', removed.map(row => row.id));
+        if (error) throw error;
+      }
+      toast.success('Petugas diperbarui.');
+      onSaved();
+    } catch (error: any) {
+      toast.error('Gagal menyimpan petugas: ' + error.message);
+    } finally {
+      setSaving(false);
     }
-    if (rows.length) await supabase.from('assignments').insert(rows);
-    toast.success('Petugas diperbarui!');
-    setSaving(false);
-    onSaved();
   }
 
+  if (loadError) return <p role="alert" className="text-sm text-red-600">Daftar petugas gagal dimuat.</p>;
   if (!loaded) return <div className="text-xs text-gray-400 text-center py-2">Memuat data petugas…</div>;
 
   return (
@@ -89,7 +127,7 @@ function EditPetugasSection({ ev, onSaved }: { ev: any, onSaved: () => void }) {
           m.lingkungan?.toLowerCase().includes(q)
         );
         const isOpen = !!open[slot];
-        const curLimit = slotLimits[slot] || ev.jumlah_petugas || 8;
+        const curLimit = slotLimits[slot] ?? massSlots(ev).find(entry => entry.slot === slot)?.quota ?? ev.jumlah_petugas ?? 8;
         return (
           <div key={slot} className="mb-3">
             <div className="flex items-center justify-between px-3 py-2 rounded-xl border border-gray-200 hover:border-brand-800 transition-colors bg-white dark:bg-slate-900">
@@ -111,7 +149,7 @@ function EditPetugasSection({ ev, onSaved }: { ev: any, onSaved: () => void }) {
                   }}
                   className="text-[11px] bg-gray-100 dark:bg-slate-800 text-gray-800 dark:text-slate-200 rounded px-1 py-0.5 border border-gray-300 dark:border-slate-700 font-medium"
                 >
-                  {[4, 5, 6, 7, 8, 10, 12, 14, 16, 18, 20, 22, 25, 28, 30].map(n => (
+                  {Array.from({ length: 30 }, (_, i) => i + 1).map(n => (
                     <option key={n} value={n}>{n} org</option>
                   ))}
                 </select>
@@ -120,7 +158,8 @@ function EditPetugasSection({ ev, onSaved }: { ev: any, onSaved: () => void }) {
             {selected.length > 0 && (
               <div className="flex flex-wrap gap-1 mt-1.5 px-1">
                 {selected.map((uid: string) => {
-                  const m = members.find(x => x.id === uid);
+                  const m = members.find(x => x.id === uid)
+                    || originalAssignments.find(row => row.user_id === uid)?.users;
                   return m ? (
                     <button key={uid} type="button" onClick={() => toggleMember(slot, uid)}
                       className="text-[10px] bg-green-100 text-green-800 px-2 py-0.5 rounded-full flex items-center gap-1 hover:bg-red-100 hover:text-red-700 transition-colors">

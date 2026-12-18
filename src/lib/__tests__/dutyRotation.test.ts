@@ -1,5 +1,32 @@
 import { expect, it } from 'vitest';
-import { allocateDuties, isJunior } from '../dutyRotation';
+import { allocateDuties, isJunior, loadDutyRotation } from '../dutyRotation';
+
+it('loads an active Pengurus as a candidate without admitting suspended or inactive accounts', async () => {
+  const accounts = [
+    { id: 'pengurus', role: 'Pengurus', status: 'Active', is_suspended: false, created_at: '2020-01-01T00:00:00Z' },
+    { id: 'suspended', role: 'Pengurus', status: 'Active', is_suspended: true },
+    { id: 'inactive', role: 'Pengurus', status: 'Pending', is_suspended: false },
+    { id: 'admin', role: 'Administrator', status: 'Active', is_suspended: false },
+  ];
+  const db = {
+    from(table: string) {
+      let rows: Record<string, unknown>[] = table === 'users' ? [...accounts] : [];
+      const query = {
+        select: () => query,
+        eq(key: string, value: unknown) { rows = rows.filter(row => row[key] === value); return query; },
+        in(key: string, values: unknown[]) { rows = rows.filter(row => values.includes(row[key])); return query; },
+        order: () => query,
+        range: () => ({ data: rows, error: null }),
+        maybeSingle: () => ({ data: null, error: null }),
+      };
+      return query;
+    },
+  };
+  const { members, bookings, rules } = await loadDutyRotation(db);
+  expect(members.map(member => member.id)).toEqual(['pengurus']);
+  expect(allocateDuties(members, [{ slot: 1, tanggal: '2026-12-20', jam: '08.00' }], bookings, rules, 1))
+    .toEqual([{ user_id: 'pengurus', slot_number: 1, position: 1 }]);
+});
 
 it('uses the WIB account anniversary, including leap-day accounts', () => {
   expect(isJunior('2024-02-28T19:00:00Z', '2025-02-27')).toBe(true);
