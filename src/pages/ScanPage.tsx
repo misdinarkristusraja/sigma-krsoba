@@ -1,9 +1,10 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import jsQR from 'jsqr';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { supabase as supabaseTyped } from '../lib/supabase';
 const supabase = supabaseTyped as any;
 import { useAuth } from '../contexts/AuthContext';
-import { parseQRValue } from '../lib/utils';
+import { parseQRValue, readScanLink } from '../lib/utils';
 import { massSlots, slotLabel } from '../lib/swapUtils';
 import { activeTrainingCandidates, SCAN_BEFORE_MIN, SCAN_AFTER_MIN, scanTimeMinutes, selectTrainingCandidate } from '../lib/trainingSelection';
 import { jakartaDate, nextDate, jakartaLocalToISO } from '../lib/jakartaDate';
@@ -43,6 +44,9 @@ function getNextWindowLabel(all: ReturnType<typeof dutyWindows>, now: number) {
 // ═══════════════════════════════════════════════════════════
 export default function ScanPage() {
   const { profile, canScan, isAdmin } = useAuth();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const cardLink = readScanLink(new URL(location.pathname + location.search, window.location.origin));
   const videoRef  = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const streamRef = useRef<MediaStream|null>(null);
@@ -132,8 +136,9 @@ export default function ScanPage() {
       if (run !== cameraRunRef.current) return;
       setScanning(true);
       scanLoop(run);
-    } catch {
+    } catch (error) {
       if (run !== cameraRunRef.current) return;
+      console.warn('[scan] Kamera gagal dimulai', error instanceof Error ? error.name : 'UnknownError');
       streamRef.current?.getTracks().forEach(track => track.stop());
       streamRef.current = null;
       setScanning(false);
@@ -157,18 +162,36 @@ export default function ScanPage() {
       if (run !== cameraRunRef.current) return;
       const video  = videoRef.current;
       const canvas = canvasRef.current;
-      if (!video || !canvas || video.readyState < 2) { scanLoop(run); return; }
-      canvas.width = video.videoWidth; canvas.height = video.videoHeight;
-      const ctx = canvas.getContext('2d')!;
-      ctx.drawImage(video, 0, 0);
-      const code = jsQR(ctx.getImageData(0,0,canvas.width,canvas.height).data, canvas.width, canvas.height, { inversionAttempts:'dontInvert' });
-      if (code?.data) {
-        video.pause();
-        setScanning(false);
-        setScanProcessing(true);
-        void processQRRef.current(code.data).finally(() => setScanProcessing(false));
-      } else scanLoop(run);
+      if (!video || !canvas || video.readyState < 2 || !video.videoWidth || !video.videoHeight) {
+        scanLoop(run);
+        return;
+      }
+      try {
+        if (canvas.width !== video.videoWidth) canvas.width = video.videoWidth;
+        if (canvas.height !== video.videoHeight) canvas.height = video.videoHeight;
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        if (!ctx) throw new Error('Canvas unavailable');
+        ctx.drawImage(video, 0, 0);
+        const frame = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        const code = jsQR(frame.data, frame.width, frame.height);
+        if (code?.data) {
+          video.pause();
+          setScanning(false);
+          void submitQR(code.data, 'kamera');
+        } else scanLoop(run);
+      } catch (error) {
+        console.warn('[scan] Bingkai kamera gagal dibaca', error instanceof Error ? error.name : 'UnknownError');
+        stopCamera();
+        setCamError('Gambar dari kamera gagal dibaca. Coba aktifkan kamera lagi.');
+      }
     });
+  }
+
+  async function submitQR(raw: string, source: 'kamera' | 'tautan') {
+    console.info('[scan] QR diterima', source);
+    setScanProcessing(true);
+    try { await processQRRef.current(raw); }
+    finally { setScanProcessing(false); }
   }
 
   useEffect(() => {
@@ -190,11 +213,15 @@ export default function ScanPage() {
     }
 
     // 1. Cari user
-    const { data: member } = await supabase
+    const { data: member, error: memberError } = await supabase
       .from('users')
       .select('id, nickname, myid, nama_panggilan, lingkungan, role, status, is_suspended')
       .eq('nickname', parsed.nickname.toLowerCase())
       .maybeSingle();
+    if (memberError) {
+      console.warn('[scan] Pencarian anggota gagal', memberError.code);
+      showResult({ status:'error', message:'Gagal mencari data misdinar. Silakan coba lagi.' }); return;
+    }
     if (!member) {
       showResult({ status:'error', message:`Misdinar "${parsed.nickname}" tidak ditemukan.` }); return;
     }
@@ -227,7 +254,10 @@ export default function ScanPage() {
     const { data: sessions, error: sessionError } = await supabase.from('event_latihan')
       .select('id,event_id,tanggal,jam,events!inner(id,nama_event,tipe_event,tanggal_tugas,tanggal_latihan,latihan_hari_alt,perayaan,draft_note,jumlah_misa,status_event,latihan_times,is_misa_besar,min_sesi_latihan,tanpa_latihan,is_draft,event_latihan(id))')
       .eq('tanggal', today).eq('events.is_draft', false).in('events.status_event', ['Akan_Datang','Berlangsung']);
-    if (eventError || sessionError) { showResult({ status:'error', message:'Gagal memuat jadwal latihan.', member }); return; }
+    if (eventError || sessionError) {
+      console.warn('[scan] Pencarian jadwal gagal', { event: eventError?.code, session: sessionError?.code });
+      showResult({ status:'error', message:'Gagal memuat jadwal presensi.', member }); return;
+    }
     const todayEvents: any[] = [...(matchingEvents || [])];
     for (const session of sessions || []) {
       const event = session.events as any;
@@ -251,7 +281,8 @@ export default function ScanPage() {
       return;
     }
 
-    const trainingCandidates = activeTrainingCandidates(todayEvents, sessions || [], scannedAt, latihanDefaultMin.current);
+    const trainingCandidates = parsed.explicitType === 'tugas' ? [] :
+      activeTrainingCandidates(todayEvents, sessions || [], scannedAt, latihanDefaultMin.current);
     const trainingOnly = parsed.type === 'latihan';
     if (trainingOnly && !trainingCandidates.length) {
       showResult({ status: 'warning', message: 'Tidak ada sesi latihan yang aktif. Periksa tanggal dan jam latihan.', member });
@@ -344,10 +375,12 @@ export default function ScanPage() {
         p_event_id:eventId, p_latihan_id:candidate.sessionId, p_user_id:context.member.id, p_raw_qr:context.raw || null,
       });
       if (error || !data?.ok) {
+        if (data?.error !== 'ALREADY_RECORDED') console.warn('[scan] Penyimpanan latihan gagal', error?.code || data?.error);
         showResult({ status:data?.error === 'ALREADY_RECORDED' ? 'warning' : 'error', message:data?.error === 'ALREADY_RECORDED' ? 'Kehadiran sesi ini sudah dicatat.' : 'Gagal menyimpan presensi latihan.', member:context.member });
         return;
       }
-      showResult({ status:'success', message:`${context.member.nama_panggilan} hadir latihan.`, member:context.member });
+      showResult({ status:'success', message:`${context.member.nama_panggilan} hadir latihan.`, member:context.member,
+        activeWindows: [candidate.event.perayaan || candidate.event.nama_event] });
       return;
     }
     const asgn = context.assignments.find((a: any) => a.event_id === eventId);
@@ -394,7 +427,10 @@ export default function ScanPage() {
         : (isAnomaly && !forceNoAnomaly) ? 'MyID tidak cocok' : null,
     });
 
-    if (error) { showResult({ status:'error', message:'Gagal simpan: '+error.message }); return; }
+    if (error) {
+      console.warn('[scan] Penyimpanan presensi gagal', error.code);
+      showResult({ status:'error', message:'Gagal simpan: '+error.message }); return;
+    }
 
     showResult({
       status: (effectiveAnomaly && !isAdminOverride) ? 'warning' : 'success',
@@ -573,7 +609,7 @@ export default function ScanPage() {
   function handleReset() {
     setResult(null); setOverride(null); setTrainingChoice(null); setScanChoice(null);
     setCountdown(0); if (returnRef.current) clearInterval(returnRef.current);
-    startCamera();
+    if (streamRef.current) void startCamera();
   }
 
   if (!canScan) return (
@@ -640,6 +676,19 @@ export default function ScanPage() {
           <span className="text-xs text-gray-400">{profile?.nama_panggilan}</span>
         </div>
       </div>
+
+      {cardLink && (
+        <div className="mx-auto mt-4 w-full max-w-sm space-y-3 rounded-xl bg-gray-900 p-4 text-white">
+          <p className="text-sm">Kartu {cardLink.type} untuk <strong>{cardLink.nickname}</strong></p>
+          <button type="button" className="btn-primary w-full" disabled={scanProcessing} onClick={() => {
+            stopCamera();
+            navigate(location.pathname, { replace: true });
+            void submitQR(cardLink.raw, 'tautan');
+          }}>
+            Catat presensi {cardLink.type}
+          </button>
+        </div>
+      )}
 
       <div className="flex-1 flex items-center justify-center relative p-4">
 

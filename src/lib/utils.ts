@@ -100,7 +100,9 @@ export function buildQRUrl(nickname: string, myid: string, type = 'tugas'): stri
   return `${base}/scan?id=${encodeURIComponent(nickname)}&cs=${myid}&t=${type}`;
 }
 
-export function parseQRValue(raw: string): { version: string; nickname: string; myid: string; type: string } | null {
+type ScanType = 'latihan' | 'tugas';
+
+export function parseQRValue(raw: string): { version: string; nickname: string; myid: string; type: string; explicitType: ScanType | null } | null {
   try {
     const url = new URL(raw);
     if (url.hostname.includes('docs.google.com') || url.hostname.includes('google.com')) {
@@ -109,18 +111,28 @@ export function parseQRValue(raw: string): { version: string; nickname: string; 
         nickname: url.searchParams.get('entry.1892831387') || '',
         myid:     url.searchParams.get('entry.717609437')  || '',
         type:     url.searchParams.get('entry.1680363418') || 'tugas',
+        explicitType: null,
       };
     }
     if (url.pathname === '/scan' || url.searchParams.has('cs')) {
+      const type = url.searchParams.get('t');
       return {
         version:  'new',
         nickname: url.searchParams.get('id') || '',
         myid:     url.searchParams.get('cs') || '',
-        type:     url.searchParams.get('t')  || 'tugas',
+        type:     type || 'tugas',
+        explicitType: type === 'latihan' || type === 'tugas' ? type : null,
       };
     }
   } catch {}
   return null;
+}
+
+export function readScanLink(url: URL) {
+  if (url.pathname !== '/scan') return null;
+  const card = parseQRValue(url.href);
+  if (!card?.nickname || !card.myid || !card.explicitType) return null;
+  return { nickname: card.nickname, type: card.explicitType, raw: url.href };
 }
 
 // ── Phone helpers ─────────────────────────────────────────
