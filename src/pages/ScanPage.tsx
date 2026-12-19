@@ -47,6 +47,8 @@ export default function ScanPage() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const streamRef = useRef<MediaStream|null>(null);
   const animRef   = useRef<number|null>(null);
+  const cameraRunRef = useRef(0);
+  const processQRRef = useRef<(raw: string) => Promise<void>>(async () => {});
   const returnRef = useRef<ReturnType<typeof setInterval>|null>(null);
 
   // Default jam latihan dari system_config (fallback 08:00 = 480 min)
@@ -59,6 +61,8 @@ export default function ScanPage() {
   }, []);
 
   const [scanning,  setScanning]  = useState(false);
+  const [cameraStarting, setCameraStarting] = useState(false);
+  const [scanProcessing, setScanProcessing] = useState(false);
   const [result,    setResult]    = useState<any>(null);
   const [countdown, setCountdown] = useState(0);
   const [camError,  setCamError]  = useState('');
@@ -104,53 +108,79 @@ export default function ScanPage() {
   ];
 
   const startCamera = useCallback(async () => {
-    // FIX BUG-012: Cancel RAF loop yang mungkin masih berjalan dari sesi sebelumnya
-    // sebelum memulai kamera baru. Tanpa ini, dua RAF loop bisa berjalan bersamaan
-    // saat handleReset() memanggil startCamera() berulang kali, menyebabkan CPU spike
-    // dan deteksi QR yang tidak konsisten.
-    if (animRef.current) cancelAnimationFrame(animRef.current);
+    const run = ++cameraRunRef.current;
+    if (animRef.current !== null) cancelAnimationFrame(animRef.current);
+    setCameraStarting(true);
     setCamError('');
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } }
-      });
-      streamRef.current         = stream;
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-        await videoRef.current.play();
+      let stream = streamRef.current;
+      if (!stream?.getVideoTracks().some(track => track.readyState === 'live')) {
+        stream?.getTracks().forEach(track => track.stop());
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } },
+        });
+        if (run !== cameraRunRef.current) {
+          stream.getTracks().forEach(track => track.stop());
+          return;
+        }
+        streamRef.current = stream;
       }
+      const video = videoRef.current;
+      if (!video) throw new Error('Camera preview unavailable');
+      if (video.srcObject !== stream) video.srcObject = stream;
+      await video.play();
+      if (run !== cameraRunRef.current) return;
       setScanning(true);
-      scanLoop();
-    } catch (e: any) {
+      scanLoop(run);
+    } catch {
+      if (run !== cameraRunRef.current) return;
+      streamRef.current?.getTracks().forEach(track => track.stop());
+      streamRef.current = null;
+      setScanning(false);
       setCamError('Tidak dapat mengakses kamera. Izinkan akses di browser.');
+    } finally {
+      if (run === cameraRunRef.current) setCameraStarting(false);
     }
   }, []);
 
   const stopCamera = useCallback(() => {
+    cameraRunRef.current++;
     streamRef.current?.getTracks().forEach((t: MediaStreamTrack) => t.stop());
     streamRef.current = null;
-    if (animRef.current) cancelAnimationFrame(animRef.current);
+    if (animRef.current !== null) cancelAnimationFrame(animRef.current);
+    setCameraStarting(false);
     setScanning(false);
   }, []);
 
-  useEffect(() => {
-    if (canScan) startCamera();
-    return () => { stopCamera(); if (returnRef.current) clearInterval(returnRef.current); };
-  }, [canScan]);
-
-  function scanLoop() {
+  function scanLoop(run: number) {
     animRef.current = requestAnimationFrame(() => {
+      if (run !== cameraRunRef.current) return;
       const video  = videoRef.current;
       const canvas = canvasRef.current;
-      if (!video || !canvas || video.readyState < 2) { scanLoop(); return; }
+      if (!video || !canvas || video.readyState < 2) { scanLoop(run); return; }
       canvas.width = video.videoWidth; canvas.height = video.videoHeight;
       const ctx = canvas.getContext('2d')!;
       ctx.drawImage(video, 0, 0);
       const code = jsQR(ctx.getImageData(0,0,canvas.width,canvas.height).data, canvas.width, canvas.height, { inversionAttempts:'dontInvert' });
-      if (code?.data) { stopCamera(); processQR(code.data); }
-      else scanLoop();
+      if (code?.data) {
+        video.pause();
+        setScanning(false);
+        setScanProcessing(true);
+        void processQRRef.current(code.data).finally(() => setScanProcessing(false));
+      } else scanLoop(run);
     });
   }
+
+  useEffect(() => {
+    processQRRef.current = async raw => {
+      try { await processQR(raw); }
+      catch { showResult({ status: 'error', message: 'Pemindaian gagal diproses. Silakan coba lagi.' }); }
+    };
+  });
+  useEffect(() => {
+    if (!canScan) return;
+    return () => { stopCamera(); if (returnRef.current) clearInterval(returnRef.current); };
+  }, [canScan, stopCamera]);
 
   // ── Validasi & proses QR ───────────────────────────────────
   async function processQR(raw: any) {
@@ -479,9 +509,13 @@ export default function ScanPage() {
   // ── Show result + auto-return ──────────────────────────────
   function showResult(data: any) {
     setResult(data);
+    if (returnRef.current) clearInterval(returnRef.current);
+    if (data.status !== 'success') {
+      setCountdown(0);
+      return;
+    }
     let sec = AUTO_RETURN_SEC;
     setCountdown(sec);
-    if (returnRef.current) clearInterval(returnRef.current);
     returnRef.current = setInterval(() => {
       sec -= 1; setCountdown(sec);
       if (sec <= 0) { if (returnRef.current) clearInterval(returnRef.current); handleReset(); }
@@ -597,7 +631,8 @@ export default function ScanPage() {
         <div className="flex items-center gap-2">
           {profile?.role && <span className="text-xs bg-brand-800/80 text-white px-2 py-0.5 rounded-lg">{profile.role}</span>}
           <button
-            onClick={() => { stopCamera(); setShowManual(v => !v); setResult(null); setOverride(null); }}
+            onClick={() => { stopCamera(); setShowManual(v => !v); setResult(null); setOverride(null); if (returnRef.current) clearInterval(returnRef.current); }}
+            disabled={scanProcessing}
             className="flex items-center gap-1 text-xs bg-gray-800 text-gray-300 hover:bg-gray-700 px-2 py-1 rounded-lg transition-colors"
             title="Input manual (tanpa kartu)">
             <Keyboard size={13}/> Manual
@@ -636,7 +671,7 @@ export default function ScanPage() {
                 className="w-full py-3 bg-brand-800 hover:bg-brand-700 text-white rounded-xl text-sm font-semibold disabled:opacity-50 transition-colors flex items-center justify-center gap-2">
                 {manualLoading ? <><div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin"/> Mencari...</> : <><User size={15}/> Cari &amp; Scan Manual</>}
               </button>
-              <button type="button" onClick={() => { setShowManual(false); startCamera(); }}
+              <button type="button" onClick={() => setShowManual(false)}
                 className="w-full py-2 text-gray-400 text-sm hover:text-white">
                 ← Kembali ke Kamera
               </button>
@@ -645,8 +680,7 @@ export default function ScanPage() {
         )}
 
         {/* Camera */}
-        {!showManual && !result && !override && (
-          <div className="relative">
+          <div className={showManual || result || override || trainingChoice || scanChoice ? 'hidden' : 'relative'}>
             <video ref={videoRef} className="max-w-full max-h-[70vh] rounded-xl" playsInline muted/>
             <canvas ref={canvasRef} className="hidden"/>
             {scanning && (
@@ -655,15 +689,16 @@ export default function ScanPage() {
                 <p className="absolute bottom-6 text-white/80 text-sm">Arahkan QR Code ke kamera</p>
               </div>
             )}
-            {camError && (
-              <div className="absolute inset-0 bg-gray-900 flex flex-col items-center justify-center p-6 rounded-xl">
+            {!scanning && (
+              <div className="bg-gray-900 flex flex-col items-center justify-center p-6 rounded-xl">
                 <Camera size={48} className="text-gray-500 mb-4"/>
-                <p className="text-white text-sm text-center">{camError}</p>
-                <button onClick={startCamera} className="mt-4 btn-primary">Coba Lagi</button>
+                {camError && <p role="alert" className="text-white text-sm text-center">{camError}</p>}
+                <button type="button" onClick={startCamera} disabled={cameraStarting || scanProcessing} className="mt-4 btn-primary">
+                  {scanProcessing ? 'Memeriksa QR…' : cameraStarting ? 'Menunggu kamera…' : camError ? 'Coba lagi' : 'Aktifkan kamera'}
+                </button>
               </div>
             )}
           </div>
-        )}
 
         {/* ── OVERRIDE PANEL — muncul untuk semua Pengurus+ ── */}
         {override && (
@@ -961,13 +996,17 @@ export default function ScanPage() {
             )}
 
             <div className="mt-6">
-              <p className="text-gray-400 text-sm mb-2">
-                Kembali dalam <span className="font-bold text-white">{countdown}</span>s
-              </p>
-              <div className="w-full bg-gray-700 rounded-full h-1.5 mb-4">
-                <div className="bg-brand-600 h-1.5 rounded-full transition-all duration-1000"
-                  style={{ width: `${(countdown/AUTO_RETURN_SEC)*100}%` }}/>
-              </div>
+              {countdown > 0 && (
+                <>
+                  <p className="text-gray-400 text-sm mb-2">
+                    Kembali dalam <span className="font-bold text-white">{countdown}</span>s
+                  </p>
+                  <div className="w-full bg-gray-700 rounded-full h-1.5 mb-4">
+                    <div className="bg-brand-600 h-1.5 rounded-full transition-all duration-1000"
+                      style={{ width: `${(countdown / AUTO_RETURN_SEC) * 100}%` }}/>
+                  </div>
+                </>
+              )}
               <button onClick={handleReset} className="btn-primary w-full">Scan Berikutnya</button>
             </div>
           </div>
