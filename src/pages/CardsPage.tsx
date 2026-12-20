@@ -158,7 +158,7 @@ async function drawCard(
   c.fillStyle = txtSub;
   c.fillText(isTugas
     ? 'Tunjukkan kepada PIC saat bertugas'
-    : 'Tunjukkan kepada Pelatih saat latihan', LX, H - 28);
+    : 'Untuk sesi latihan Misa Besar', LX, H - 28);
 
   // Handle
   c.font = '7.5px Arial';
@@ -441,7 +441,7 @@ export default function CardsPage() {
                 {['latihan','tugas'].map(type => (
                   <div key={type} className="flex flex-col items-center gap-3 group">
                     <p className="text-xs font-bold text-gray-500 uppercase tracking-widest">
-                      {type === 'latihan' ? 'Kartu Latihan' : 'Kartu Tugas'}
+                      {type === 'latihan' ? 'Kartu Latihan Misa Besar' : 'Kartu Tugas'}
                     </p>
                     <div className="w-80 h-[192px] rounded-2xl overflow-hidden shadow-xl transition-all duration-300 group-hover:shadow-2xl group-hover:scale-[1.02]">
                       {cardPngs[type]

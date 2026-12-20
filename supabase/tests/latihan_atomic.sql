@@ -5,11 +5,12 @@ INSERT INTO auth.users (id,email) VALUES
 INSERT INTO public.users(id,nickname,myid,nama_lengkap,nama_panggilan,email,role) VALUES
 ('00000000-0000-0000-0000-000000000091','latihanstaff','LATSTF91','Test Staff','Staff','test-latihan-staff@example.invalid','Pelatih'),
 ('00000000-0000-0000-0000-000000000092','latihanmember','LATMBR92','Test Member','Member','test-latihan-member@example.invalid','Misdinar_Aktif');
-INSERT INTO public.events(id,nama_event,tipe_event,tanggal_tugas,is_draft) VALUES
-('00000000-0000-0000-0000-000000000093','Test Mass','Misa_Khusus','2026-12-25',false),
-('00000000-0000-0000-0000-000000000094','Other Mass','Misa_Khusus','2026-12-26',false);
+INSERT INTO public.events(id,nama_event,tipe_event,tanggal_tugas,is_draft,is_misa_besar) VALUES
+('00000000-0000-0000-0000-000000000093','Test Weekly Mass','Mingguan','2026-12-25',false,false),
+('00000000-0000-0000-0000-000000000094','Test Major Mass','Misa_Khusus','2026-12-26',false,true);
 INSERT INTO public.event_latihan(id,event_id,tanggal) VALUES
-('00000000-0000-0000-0000-000000000095','00000000-0000-0000-0000-000000000093','2026-11-01');
+('00000000-0000-0000-0000-000000000095','00000000-0000-0000-0000-000000000093','2026-11-01'),
+('00000000-0000-0000-0000-000000000096','00000000-0000-0000-0000-000000000094','2026-11-01');
 DO $$
 DECLARE result jsonb; count_scans int; count_attendance int;
 BEGIN
@@ -19,6 +20,10 @@ BEGIN
   PERFORM set_config('request.jwt.claims','{"sub":"00000000-0000-0000-0000-000000000091","role":"authenticated"}',true);
   result := public.record_latihan_scan('00000000-0000-0000-0000-000000000094','00000000-0000-0000-0000-000000000095','00000000-0000-0000-0000-000000000092',NULL);
   IF result->>'error' IS DISTINCT FROM 'INVALID_SESSION' THEN RAISE EXCEPTION 'wrong event accepted: %',result; END IF;
+  result := public.record_latihan_scan('00000000-0000-0000-0000-000000000093','00000000-0000-0000-0000-000000000095','00000000-0000-0000-0000-000000000092','test-training-qr');
+  IF result->>'error' IS DISTINCT FROM 'TRAINING_MANUAL_ONLY' THEN RAISE EXCEPTION 'weekly QR was accepted: %',result; END IF;
+  result := public.record_latihan_scan('00000000-0000-0000-0000-000000000094','00000000-0000-0000-0000-000000000096','00000000-0000-0000-0000-000000000092','test-training-qr');
+  IF result->>'ok' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'major Mass QR failed: %',result; END IF;
   result := public.record_latihan_scan('00000000-0000-0000-0000-000000000093','00000000-0000-0000-0000-000000000095','00000000-0000-0000-0000-000000000092',NULL);
   IF result->>'ok' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'scan failed: %',result; END IF;
   result := public.record_latihan_scan('00000000-0000-0000-0000-000000000093','00000000-0000-0000-0000-000000000095','00000000-0000-0000-0000-000000000092',NULL);

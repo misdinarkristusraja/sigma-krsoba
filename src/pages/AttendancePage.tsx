@@ -58,6 +58,7 @@ export default function AttendancePage() {
 
   // ── Camera ───────────────────────────────────────────────────────
   const startCamera = useCallback(async () => {
+    if (selectedEvRef.current?.tipe === 'Latihan') return;
     if (animRef.current) cancelAnimationFrame(animRef.current);
     setCamError('');
     try {
@@ -116,6 +117,10 @@ export default function AttendancePage() {
     }
 
     const parsed = parseQRValue(raw);
+    if (selectedEvRef.current.tipe === 'Latihan' || parsed?.type.toLowerCase() === 'latihan') {
+      showResult({ status: 'error', message: 'QR latihan hanya digunakan di Presensi Latihan untuk sesi Misa Besar.' });
+      return;
+    }
     let nickname = '';
     let myid     = '';
 
@@ -331,7 +336,7 @@ export default function AttendancePage() {
           ) : (
             <>
               {/* Camera */}
-              <div className="relative bg-black aspect-video">
+              {selectedEv.tipe !== 'Latihan' && <div className="relative bg-black aspect-video">
                 <video ref={videoRef} className="w-full h-full object-cover" playsInline muted />
                 <canvas ref={canvasRef} className="hidden" />
                 {!scanning && !camError && (
@@ -351,17 +356,17 @@ export default function AttendancePage() {
                     <p className="text-white text-center text-sm px-6">{camError}</p>
                   </div>
                 )}
-              </div>
+              </div>}
 
               {/* Manual input toggle */}
               <div className="p-3 border-t border-gray-100">
-                <button
+                {selectedEv.tipe !== 'Latihan' && <button
                   onClick={() => setShowManual(s => !s)}
                   className="text-xs text-brand-800 font-medium flex items-center gap-1 hover:underline"
                 >
                   <Keyboard size={14} /> Input manual nama panggilan
-                </button>
-                {showManual && (
+                </button>}
+                {(showManual || selectedEv.tipe === 'Latihan') && (
                   <form onSubmit={handleManual} className="mt-2 flex gap-2">
                     <input
                       className="input flex-1 text-sm"

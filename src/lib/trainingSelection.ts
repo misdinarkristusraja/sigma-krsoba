@@ -44,6 +44,11 @@ export function activeTrainingCandidates<T extends TrainingEvent>(
   });
 }
 
+export function activeTrainingQRCandidates<T extends TrainingEvent>(events: T[], sessions: Session[], scannedAt: Date) {
+  return activeTrainingCandidates(events.filter(event => event.is_misa_besar === true), sessions, scannedAt, 0)
+    .filter(candidate => candidate.sessionId !== null);
+}
+
 export function selectTrainingEvent(candidateIds: string[], assignedIds: string[]): string | null {
   const assigned = candidateIds.filter(id => assignedIds.includes(id));
   if (assigned.length === 1) return assigned[0];

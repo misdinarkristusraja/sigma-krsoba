@@ -21,6 +21,7 @@ export default function ScanLatihanPage() {
   const canvasRef   = useRef<HTMLCanvasElement>(null);
   const streamRef   = useRef<MediaStream|null>(null);
   const animRef     = useRef<number|null>(null);
+  const cameraRunRef = useRef(0);
   const returnRef   = useRef<ReturnType<typeof setInterval>|null>(null);
 
   // ── Setup state ─────────────────────────────────────────────
@@ -51,7 +52,7 @@ export default function ScanLatihanPage() {
     (async () => {
       setLoadingSetup(true);
       const { data, error } = await supabase.from('events')
-        .select('id, nama_event, perayaan, tanggal_tugas, tipe_event, is_draft, tanpa_latihan')
+        .select('id, nama_event, perayaan, tanggal_tugas, tipe_event, is_draft, tanpa_latihan, is_misa_besar')
         .eq('is_draft', false)
         .not('tipe_event', 'eq', 'Misa_Harian')
         .gte('tanggal_tugas', jakartaDate(new Date()))
@@ -91,6 +92,7 @@ export default function ScanLatihanPage() {
 
   // ── Kamera ───────────────────────────────────────────────────
   const stopCamera = useCallback(() => {
+    cameraRunRef.current++;
     streamRef.current?.getTracks().forEach(t => t.stop());
     streamRef.current = null;
     if (animRef.current) cancelAnimationFrame(animRef.current);
@@ -98,23 +100,35 @@ export default function ScanLatihanPage() {
   }, []);
 
   const startCamera = useCallback(async () => {
+    if (selectedEventRef.current?.is_misa_besar !== true || !selectedSesiRef.current) return;
+    const run = ++cameraRunRef.current;
     if (animRef.current) cancelAnimationFrame(animRef.current);
     setCamError('');
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } }
       });
+      if (run !== cameraRunRef.current) {
+        stream.getTracks().forEach(track => track.stop());
+        return;
+      }
       streamRef.current = stream;
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
         await videoRef.current.play();
       }
+      if (run !== cameraRunRef.current) return;
       setScanning(true);
       scanLoop();
     } catch {
-      setCamError('Tidak dapat mengakses kamera. Izinkan akses di browser.');
+      if (run === cameraRunRef.current) setCamError('Tidak dapat mengakses kamera. Izinkan akses di browser.');
     }
   }, []);
+
+  useEffect(() => {
+    setCamError('');
+    return stopCamera;
+  }, [selectedEvent?.id, selectedSesi?.id, stopCamera]);
 
   useEffect(() => {
     return () => {
@@ -145,7 +159,6 @@ export default function ScanLatihanPage() {
     if (returnRef.current) clearInterval(returnRef.current);
     setResult(null);
     setCountdown(0);
-    startCamera();
   }
 
   function showResult(res: any) {
@@ -171,6 +184,10 @@ export default function ScanLatihanPage() {
       showResult({ status: 'error', message: 'QR tidak dikenali. Format tidak valid.' });
       return;
     }
+    if (parsed.type.toLowerCase() !== 'latihan') {
+      showResult({ status: 'error', message: 'Gunakan kartu QR latihan untuk sesi Misa Besar.' });
+      return;
+    }
     await processNickname(parsed.nickname, raw, false);
   }
 
@@ -179,6 +196,10 @@ export default function ScanLatihanPage() {
     const currentSesi = selectedSesiRef.current;
     if (!currentEvent || !currentSesi) {
       toast.error('Pilih event dan sesi latihan dulu');
+      return;
+    }
+    if (!isManual && currentEvent.is_misa_besar !== true) {
+      showResult({ status: 'error', message: 'Gunakan input manual untuk latihan ini.' });
       return;
     }
     if (!activeTrainingCandidates([currentEvent], [currentSesi], new Date(), 480)
@@ -255,7 +276,7 @@ export default function ScanLatihanPage() {
     <div className="space-y-5">
       <div>
         <h1 className="page-title flex items-center gap-2">
-          <Star size={22} className="text-yellow-500" /> Scan Latihan
+          <Star size={22} className="text-yellow-500" /> Presensi Latihan
         </h1>
         <p className="page-subtitle">Pilih acara dan sesi latihan sebelum mencatat kehadiran.</p>
       </div>
@@ -371,7 +392,7 @@ export default function ScanLatihanPage() {
             </div>
           )}
 
-          {/* Video area */}
+          {selectedEvent.is_misa_besar ? (
           <div className="relative bg-black rounded-2xl overflow-hidden aspect-square max-w-sm mx-auto">
             <video ref={videoRef} className="w-full h-full object-cover" autoPlay playsInline muted />
             <canvas ref={canvasRef} className="hidden" />
@@ -400,24 +421,25 @@ export default function ScanLatihanPage() {
               </div>
             )}
           </div>
+          ) : <p className="text-sm text-gray-600">Catat kehadiran sesi ini dengan input manual.</p>}
 
           {/* Tombol manual */}
-          <div className="flex gap-2">
+          {selectedEvent.is_misa_besar && <div className="flex gap-2">
             {scanning && (
               <button onClick={stopCamera} className="btn-secondary flex-1 flex items-center justify-center gap-2 text-sm">
                 <Camera size={16} /> Stop Kamera
               </button>
             )}
             <button
-              onClick={() => setShowManual(s => !s)}
+              onClick={() => { stopCamera(); setShowManual(s => !s); }}
               className="btn-secondary flex-1 flex items-center justify-center gap-2 text-sm"
             >
               <Keyboard size={16} /> Input Manual
             </button>
-          </div>
+          </div>}
 
           {/* Manual input */}
-          {showManual && (
+          {(showManual || !selectedEvent.is_misa_besar) && (
             <form
               onSubmit={e => { e.preventDefault(); handleManualSubmit(); }}
               className="flex gap-2"
@@ -430,7 +452,7 @@ export default function ScanLatihanPage() {
                 autoFocus
               />
               <button type="submit" disabled={manualLoading || !manualNick.trim()} className="btn-primary px-4 text-sm">
-                {manualLoading ? <Loader2 size={16} className="animate-spin" /> : 'Scan'}
+                {manualLoading ? <Loader2 size={16} className="animate-spin" /> : 'Catat hadir'}
               </button>
             </form>
           )}

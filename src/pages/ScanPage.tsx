@@ -1,12 +1,12 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import jsQR from 'jsqr';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { supabase as supabaseTyped } from '../lib/supabase';
 const supabase = supabaseTyped as any;
 import { useAuth } from '../contexts/AuthContext';
 import { parseQRValue, readScanLink } from '../lib/utils';
 import { massSlots, slotLabel } from '../lib/swapUtils';
-import { activeTrainingCandidates, SCAN_BEFORE_MIN, SCAN_AFTER_MIN, scanTimeMinutes, selectTrainingCandidate } from '../lib/trainingSelection';
+import { activeTrainingQRCandidates, SCAN_BEFORE_MIN, SCAN_AFTER_MIN, selectTrainingCandidate } from '../lib/trainingSelection';
 import { jakartaDate, nextDate, jakartaLocalToISO } from '../lib/jakartaDate';
 import { Modal } from '../components/ui/Modal';
 import {
@@ -43,7 +43,7 @@ function getNextWindowLabel(all: ReturnType<typeof dutyWindows>, now: number) {
 
 // ═══════════════════════════════════════════════════════════
 export default function ScanPage() {
-  const { profile, canScan, isAdmin } = useAuth();
+  const { profile, canScan } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
   const cardLink = readScanLink(new URL(location.pathname + location.search, window.location.origin));
@@ -54,15 +54,6 @@ export default function ScanPage() {
   const cameraRunRef = useRef(0);
   const processQRRef = useRef<(raw: string) => Promise<void>>(async () => {});
   const returnRef = useRef<ReturnType<typeof setInterval>|null>(null);
-
-  // Default jam latihan dari system_config (fallback 08:00 = 480 min)
-  const latihanDefaultMin = useRef(8 * 60);
-  useEffect(() => {
-    supabase.from('system_config').select('value').eq('key', 'latihan_jam_default').maybeSingle()
-      .then(({ data }: { data: { value: string } | null }) => {
-        if (data?.value) latihanDefaultMin.current = scanTimeMinutes(data.value) ?? 8 * 60;
-      });
-  }, []);
 
   const [scanning,  setScanning]  = useState(false);
   const [cameraStarting, setCameraStarting] = useState(false);
@@ -87,7 +78,6 @@ export default function ScanPage() {
     isAnomaly:  boolean;
     events:     any[];   // candidate events untuk dipilih
     reason:     string;  // alasan otomatis (kenapa override muncul)
-    scanTypeHint: 'tugas' | 'latihan'; // default berdasarkan QR / waktu
   } | null>(null);
 
   // Form state di dalam override panel
@@ -95,7 +85,6 @@ export default function ScanPage() {
   const [ovDatetime,       setOvDatetime]       = useState(''); // "YYYY-MM-DDTHH:mm" WIB
   const [ovReason,         setOvReason]         = useState('');
   const [ovCustom,         setOvCustom]         = useState('');
-  const [ovScanType,       setOvScanType]       = useState<'tugas'|'latihan'>('tugas');
   const [ovSubmitting,     setOvSubmitting]     = useState(false);
   const [unscannedMembers, setUnscannedMembers] = useState<any[]>([]);
   const [ovReplacedUserId, setOvReplacedUserId] = useState<string | null>(null);
@@ -266,7 +255,7 @@ export default function ScanPage() {
 
     // 4. Validasi: ada event hari ini?
     if (!todayEvents.length && parsed.type === 'latihan') {
-      showResult({ status: 'warning', message: 'Tidak ada sesi latihan yang aktif.', member });
+      showResult({ status: 'warning', message: 'QR latihan hanya untuk sesi Misa Besar yang aktif. Untuk latihan mingguan, catat lewat Presensi Latihan.', member });
       return;
     }
     if (!todayEvents.length) {
@@ -282,10 +271,10 @@ export default function ScanPage() {
     }
 
     const trainingCandidates = parsed.explicitType === 'tugas' ? [] :
-      activeTrainingCandidates(todayEvents, sessions || [], scannedAt, latihanDefaultMin.current);
+      activeTrainingQRCandidates(todayEvents, sessions || [], scannedAt);
     const trainingOnly = parsed.type === 'latihan';
     if (trainingOnly && !trainingCandidates.length) {
-      showResult({ status: 'warning', message: 'Tidak ada sesi latihan yang aktif. Periksa tanggal dan jam latihan.', member });
+      showResult({ status: 'warning', message: 'QR latihan hanya untuk sesi Misa Besar yang aktif. Untuk latihan mingguan, catat lewat Presensi Latihan.', member });
       return;
     }
 
@@ -330,7 +319,7 @@ export default function ScanPage() {
         .select('id,event_id').eq('user_id', member.id).in('event_id', trainingEventIds);
       if (assignmentError) { showResult({ status:'error', message:'Gagal memeriksa penugasan latihan.', member }); return; }
       const selected = selectTrainingCandidate(candidates, (assignments || []).map((a: any) => a.event_id));
-      const context = { member, parsed, raw, isAnomaly, candidates, assignments: assignments || [] };
+      const context = { member, raw, isAnomaly, candidates };
       const recordTraining = async () => {
         if (!selected) { setTrainingChoice(context); return; }
         await saveSelectedTraining(context, selected);
@@ -363,13 +352,12 @@ export default function ScanPage() {
     openOverride({
       member, parsed, raw, isAnomaly, events: dutyEvents,
       reason: member.nama_panggilan + ' tidak memiliki jadwal tugas pada jam scan ini.',
-      scanTypeHint: 'tugas',
     });
   }
 
   async function saveSelectedTraining(context: any, candidate: any) {
     const eventId = candidate.eventId;
-    if (candidate.sessionId) {
+    if (candidate.sessionId && candidate.event.is_misa_besar === true) {
       if (context.isAnomaly) { showResult({ status:'error', message:'MyID pada QR tidak cocok. Periksa kartu sebelum mencatat latihan.', member:context.member }); return; }
       const { data, error } = await supabase.rpc('record_latihan_scan', {
         p_event_id:eventId, p_latihan_id:candidate.sessionId, p_user_id:context.member.id, p_raw_qr:context.raw || null,
@@ -383,15 +371,7 @@ export default function ScanPage() {
         activeWindows: [candidate.event.perayaan || candidate.event.nama_event] });
       return;
     }
-    const asgn = context.assignments.find((a: any) => a.event_id === eventId);
-    const isScheduled = !!asgn;
-    await saveScanRecord({
-      member: context.member, parsed: context.parsed, eventId, assignmentId: asgn?.id || null,
-      isAnomaly: context.isAnomaly, isWalkIn: !isScheduled,
-      walkInReason: isScheduled ? null : 'Hadir latihan (tidak dijadwalkan pada acara ini)',
-      raw: context.raw, activeWindows: ['Latihan ' + (candidate.event.perayaan || candidate.event.nama_event)],
-      forceScanType: isScheduled ? 'latihan' : 'walkin_latihan', forceNoAnomaly: !isScheduled,
-    });
+    showResult({ status: 'warning', message: 'Pilih sesi latihan Misa Besar yang aktif.', member: context.member });
   }
 
   // ── Simpan scan record ─────────────────────────────────────
@@ -450,18 +430,16 @@ export default function ScanPage() {
   // ── Buka override panel (ganti setPendingOverride lama) ────
   function openOverride(opts: {
     member: any; parsed: any; raw: string; isAnomaly: boolean;
-    events: any[]; reason: string; scanTypeHint?: 'tugas' | 'latihan';
+    events: any[]; reason: string;
   }) {
-    const hint = opts.scanTypeHint ?? (opts.parsed?.type === 'latihan' ? 'latihan' : 'tugas');
     // Default datetime = sekarang (WIB, format datetime-local)
     const nowWIB = new Date(Date.now() + 7 * 3600 * 1000);
     const localStr = nowWIB.toISOString().slice(0, 16); // "YYYY-MM-DDTHH:mm"
-    setOverride({ ...opts, scanTypeHint: hint });
+    setOverride(opts);
     setOvEventId('');
     setOvDatetime(localStr);
     setOvReason('');
     setOvCustom('');
-    setOvScanType(hint);
     setOvSubmitting(false);
     setOvReplacedUserId(null);
     setOverrideTab('substitusi');
@@ -510,7 +488,7 @@ export default function ScanPage() {
     }
 
     const { member, parsed, raw } = override;
-    const scanType = ovScanType === 'latihan' ? 'walkin_latihan' : 'walkin_tugas';
+    const scanType = 'walkin_tugas';
     const auditReason = `Override oleh ${profile?.nama_panggilan} (${profile?.role}): ${finalReason}`;
     const replacedId = customReplacedId || ovReplacedUserId;
 
@@ -670,12 +648,14 @@ export default function ScanPage() {
             onClick={() => { stopCamera(); setShowManual(v => !v); setResult(null); setOverride(null); if (returnRef.current) clearInterval(returnRef.current); }}
             disabled={scanProcessing}
             className="flex items-center gap-1 text-xs bg-gray-800 text-gray-300 hover:bg-gray-700 px-2 py-1 rounded-lg transition-colors"
-            title="Input manual (tanpa kartu)">
-            <Keyboard size={13}/> Manual
+            title="Input manual tugas misa">
+            <Keyboard size={13}/> Manual Tugas
           </button>
           <span className="text-xs text-gray-400">{profile?.nama_panggilan}</span>
         </div>
       </div>
+
+      <Link to="/scan-latihan" className="mx-auto mt-3 text-sm text-white underline">Presensi Latihan</Link>
 
       {cardLink && (
         <div className="mx-auto mt-4 w-full max-w-sm space-y-3 rounded-xl bg-gray-900 p-4 text-white">
@@ -814,28 +794,6 @@ export default function ScanPage() {
                   value={ovDatetime}
                   onChange={e => setOvDatetime(e.target.value)}
                 />
-              </div>
-
-              {/* Tipe scan */}
-              <div>
-                <label className="text-gray-400 text-xs mb-1 block">Tipe Kehadiran</label>
-                <div className="flex gap-2">
-                  {(['tugas', 'latihan'] as const).map(t => (
-                    <button
-                      key={t}
-                      type="button"
-                      onClick={() => setOvScanType(t)}
-                      className={[
-                        'flex-1 py-2 rounded-xl text-xs font-medium border transition-colors capitalize',
-                        ovScanType === t
-                          ? 'bg-brand-800 border-brand-600 text-white'
-                          : 'bg-gray-800 border-gray-700 text-gray-300 hover:border-gray-600',
-                      ].join(' ')}
-                    >
-                      {t === 'tugas' ? '⛪ Tugas Misa' : '🏃 Latihan'}
-                    </button>
-                  ))}
-                </div>
               </div>
 
               {/* Smart 2-Mode Mode Switcher */}

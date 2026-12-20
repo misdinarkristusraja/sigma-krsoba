@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { activeTrainingCandidates, selectTrainingEvent, selectTrainingCandidate } from '../trainingSelection';
+import { activeTrainingCandidates, activeTrainingQRCandidates, selectTrainingEvent, selectTrainingCandidate } from '../trainingSelection';
 
 describe('selectTrainingEvent', () => {
   it('chooses the only matching assigned event', () => {
@@ -39,4 +39,21 @@ it('keeps a Friday training session linked to its upcoming Sunday Mass', () => {
   expect(candidates.map(candidate => candidate.eventId)).toEqual(['next-sunday']);
   expect(activeTrainingCandidates([{ ...event, latihan_hari_alt: '2026-12-18' }], [],
     new Date('2026-12-18T17:45:00+07:00'), 480)).toHaveLength(1);
+});
+
+it('admits only timed Misa Besar sessions for training QR, while keeping weekly sessions available for manual attendance', () => {
+  const events = [
+    { id: 'weekly', tanggal_tugas: '2026-12-20', is_misa_besar: false },
+    { id: 'major-mass', tanggal_tugas: '2026-12-20', is_misa_besar: true },
+    { id: 'major-without-session', tanggal_tugas: '2026-12-20', is_misa_besar: true, tanggal_latihan: '2026-12-18' },
+  ];
+  const sessions = ['weekly', 'major-mass'].map(id => ({
+    id: `${id}-session`, event_id: id, tanggal: '2026-12-18', jam: '18.00',
+  }));
+  const scannedAt = new Date('2026-12-18T18:00:00+07:00');
+  expect(activeTrainingCandidates(events, sessions, scannedAt, 18 * 60).map(candidate => candidate.eventId))
+    .toEqual(['weekly', 'major-mass']);
+  expect(activeTrainingQRCandidates(events, sessions, scannedAt).map(candidate => candidate.sessionId))
+    .toEqual(['major-mass-session']);
+  expect(activeTrainingQRCandidates(events, sessions, new Date('2026-12-18T14:00:00+07:00'))).toEqual([]);
 });
