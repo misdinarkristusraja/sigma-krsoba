@@ -1,3 +1,4 @@
+import { jakartaDate } from '../lib/jakartaDate';
 import React, { useState, useEffect, useCallback } from 'react';
 import { supabase as supabaseTyped } from '../lib/supabase';
 const supabase = supabaseTyped as any;
@@ -77,7 +78,7 @@ export default function JadwalSayaPage() {
     if (!user?.id) return;
     setLoading(true);
     try {
-      const today = new Date().toISOString().split('T')[0];
+      const today = jakartaDate(new Date());
       const [{ data, error }, { data: availData }] = await Promise.all([
         supabase
           .from('assignments')
@@ -251,7 +252,7 @@ export default function JadwalSayaPage() {
     }
   }
 
-  const today = new Date().toISOString().split('T')[0];
+  const today = jakartaDate(new Date());
 
   return (
     <div className="max-w-3xl mx-auto px-4 py-6 space-y-5">

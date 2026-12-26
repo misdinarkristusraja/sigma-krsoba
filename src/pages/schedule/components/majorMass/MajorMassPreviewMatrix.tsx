@@ -124,11 +124,13 @@ export function MajorMassPreviewMatrix({
                   </div>
                 </div>
 
-                {slot.config.rehearsalDate && (
-                  <div className="text-[11px] text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/30 px-2.5 py-1 rounded-lg mt-2 font-medium">
-                    Gladi: {slot.config.rehearsalDate} {slot.config.rehearsalTime ? `pk ${slot.config.rehearsalTime}` : ''} {slot.config.rehearsalNotes ? `(${slot.config.rehearsalNotes})` : ''}
-                  </div>
-                )}
+                {(slot.config.sessions ?? (slot.config.rehearsalDate ? [{
+                  tanggal: slot.config.rehearsalDate, jam: slot.config.rehearsalTime, catatan: slot.config.rehearsalNotes,
+                }] : [])).map((session, index) => (
+                  <p key={index} className="text-xs text-amber-700 dark:text-amber-400">
+                    Latihan: {session.tanggal} · {session.jam} WIB {session.catatan ? '(' + session.catatan + ')' : ''}
+                  </p>
+                ))}
               </div>
 
               {/* Assigned List */}

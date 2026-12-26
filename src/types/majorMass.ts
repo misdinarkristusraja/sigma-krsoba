@@ -5,6 +5,10 @@ export interface MajorMassSlotConfig {
   time: string;             // HH:mm
   quota: number;            // e.g. 10 or 8
   priorityRank: number;     // 1 = highest priority, 2, 3...
+  color?: string;
+  picUserId?: string;
+  minSessions?: number;
+  sessions?: { tanggal: string; jam: string; lokasi?: string; catatan?: string }[];
   rehearsalDate?: string;   // YYYY-MM-DD
   rehearsalTime?: string;   // HH:mm
   rehearsalNotes?: string;

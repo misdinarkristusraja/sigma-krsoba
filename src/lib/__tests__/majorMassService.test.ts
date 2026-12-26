@@ -86,33 +86,8 @@ describe('majorMassService', () => {
   });
 
   it('persists events and assignments in batch into Supabase', async () => {
-    const insertedEvents: any[] = [];
-    const insertedAssignments: any[] = [];
-
-    const mockSupabase: any = {
-      from: vi.fn((table: string) => {
-        if (table === 'events') {
-          return {
-            insert: vi.fn((payload) => {
-              insertedEvents.push(payload);
-              return {
-                select: vi.fn().mockReturnThis(),
-                single: vi.fn().mockResolvedValue({ data: { id: `ev-${insertedEvents.length}` }, error: null }),
-              };
-            }),
-          };
-        }
-        if (table === 'assignments') {
-          return {
-            insert: vi.fn((payload) => {
-              insertedAssignments.push(...payload);
-              return Promise.resolve({ error: null });
-            }),
-          };
-        }
-        return {};
-      }),
-    };
+    const rpc = vi.fn().mockResolvedValue({ data: { event_ids: ['ev-1'] }, error: null });
+    const mockSupabase = { rpc };
 
     const allocation: MajorMassAllocationResult = {
       slots: [
@@ -162,12 +137,14 @@ describe('majorMassService', () => {
 
     const eventIds = await persistMajorMassSeries(mockSupabase, allocation, rules, true);
 
-    expect(eventIds.length).toBe(1);
-    expect(insertedEvents.length).toBe(1);
-    expect(insertedEvents[0].is_misa_besar).toBe(true);
-    expect(insertedEvents[0].nama_event).toBe('MALAM NATAL 1');
-    expect(insertedAssignments.length).toBe(2);
-    expect(insertedAssignments[0].user_id).toBe('u1');
-    expect(insertedAssignments[1].user_id).toBe('u2');
+    expect(eventIds).toEqual(['ev-1']);
+    expect(rpc).toHaveBeenCalledTimes(1);
+    expect(rpc).toHaveBeenCalledWith('save_major_mass_series', {
+      p_name: 'Natal 2026', p_type: 'natal', p_publish: false, p_request_id: undefined,
+      p_slots: [expect.objectContaining({
+        name: 'Malam Natal 1', users: ['u1', 'u2'],
+        sessions: [{ tanggal: '2026-12-22', jam: '18:00', catatan: 'Gladi bersih pakaian liturgi' }],
+      })],
+    });
   });
 });

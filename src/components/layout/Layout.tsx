@@ -45,6 +45,7 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { icon: Gift,          label: 'Pengumuman Natal',  path: '/pengumuman-natal', roles: null },
       { icon: Globe,          label: 'Cek Jadwal Semua',  path: '/jadwal-misa',     roles: null },
+      { icon: ListChecks,     label: 'Dashboard PIC',    path: '/pic-misa-besar',  roles: null },
       { icon: ListChecks,     label: 'Cek Jadwal Saya',   path: '/jadwal-saya',     roles: null },
       { icon: CalendarDays,   label: 'Cek Jadwal Harian', path: '/jadwal-harian',   roles: null },
       { icon: Calendar,       label: 'Buat Mingguan',     path: '/jadwal-mingguan', roles: PENG },

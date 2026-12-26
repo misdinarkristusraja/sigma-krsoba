@@ -97,59 +97,28 @@ export async function persistMajorMassSeries(
   supabase: SupabaseClient | any,
   allocation: MajorMassAllocationResult,
   rules: MajorMassRules,
-  isDraft: boolean = true
+  isDraft: boolean = true,
+  requestId?: string
 ): Promise<string[]> {
-  const createdEventIds: string[] = [];
-
-  for (const slot of allocation.slots) {
-    const { config, assigned } = slot;
-
-    // Create event record
-    const eventPayload: any = {
-      nama_event: config.name.toUpperCase(),
-      tipe_event: 'Misa_Khusus',
-      tanggal_tugas: config.date,
-      draft_note: serializeMassSlots([{ slot: 1, tanggal: config.date, jam: config.time }]),
-      tanggal_latihan: config.rehearsalDate || null,
-      perayaan: rules.seriesName,
-      warna_liturgi: rules.seriesType === 'natal' ? 'Putih' : 'Putih',
-      jumlah_misa: 1,
-      jumlah_petugas: config.quota,
-      status_event: 'Akan_Datang',
-      is_draft: isDraft,
-      is_misa_besar: true,
-      latihan_times: config.rehearsalTime ? [config.rehearsalTime] : [],
-      latihan_notes: config.rehearsalNotes || '',
-      mode_latihan: 'terpisah',
-    };
-
-    const { data: event, error: eventError } = await supabase
-      .from('events')
-      .insert(eventPayload)
-      .select('id')
-      .single();
-
-    if (eventError) throw eventError;
-    if (!event) continue;
-
-    createdEventIds.push(event.id);
-
-    // Insert assignments for this event
-    if (assigned && assigned.length > 0) {
-      const assignmentPayload = assigned.map((a, idx) => ({
-        event_id: event.id,
-        user_id: a.member.id,
-        slot_number: 1,
-        position: idx + 1,
-      }));
-
-      const { error: assignError } = await supabase
-        .from('assignments')
-        .insert(assignmentPayload);
-
-      if (assignError) throw assignError;
+  const slots = allocation.slots.map(({ config, assigned }) => {
+    const schedule = serializeMassSlots([{ slot: 1, tanggal: config.date, jam: config.time }]);
+    const sessions = config.sessions ?? (config.rehearsalDate || config.rehearsalTime ? [{
+      tanggal: config.rehearsalDate, jam: config.rehearsalTime, catatan: config.rehearsalNotes,
+    }] : []);
+    if (sessions.some(session => !session.tanggal || !session.jam || session.tanggal > config.date)) {
+      throw new Error(`Lengkapi tanggal dan jam latihan sebelum atau pada hari tugas: ${config.name}.`);
     }
-  }
-
-  return createdEventIds;
+    return {
+      name: config.name.trim(), date: config.date, schedule, quota: config.quota,
+      color: config.color || 'Putih', sessions,
+      min_sessions: config.minSessions ?? 1, pic_user_id: config.picUserId || null,
+      users: assigned.map(booking => booking.member.id),
+    };
+  });
+  const { data, error } = await supabase.rpc('save_major_mass_series', {
+    p_name: rules.seriesName.trim(), p_type: rules.seriesType, p_slots: slots, p_publish: !isDraft, p_request_id: requestId,
+  });
+  if (error) throw error;
+  if (!data?.event_ids?.length) throw new Error('Rangkaian belum tersimpan.');
+  return data.event_ids;
 }

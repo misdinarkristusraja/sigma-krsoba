@@ -3,8 +3,6 @@ import { supabase as supabaseTyped } from '../../lib/supabase';
 const supabase = supabaseTyped as any;
 import { Send, Bell, Sparkles, CheckCircle2, Clock, Trash2, Megaphone, CalendarCheck, AlertTriangle } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { jakartaDate, nextDate } from '../../lib/jakartaDate';
-import { trainingSessions } from '../../lib/trainingSessions';
 
 export default function NotificationAdminPage() {
   const [loading, setLoading]       = useState(false);
@@ -124,64 +122,9 @@ export default function NotificationAdminPage() {
   const handleTriggerAutomatedReminders = async () => {
     setLoading(true);
     try {
-      const tomorrow = nextDate(jakartaDate(new Date()));
-
-      const { data: sessions, error: sessionErr } = await supabase.from('event_latihan')
-        .select('event_id').eq('tanggal', tomorrow);
-      if (sessionErr) throw sessionErr;
-      const eventIds = [...new Set((sessions || []).map((session: any) => session.event_id))];
-      const eventFilter = [`tanggal_tugas.eq.${tomorrow}`, `tanggal_latihan.eq.${tomorrow}`, `latihan_hari_alt.eq.${tomorrow}`];
-      if (eventIds.length) eventFilter.push(`id.in.(${eventIds.join(',')})`);
-      const { data: events, error: evErr } = await supabase
-        .from('events')
-        .select('id, nama_event, perayaan, tipe_event, tanggal_tugas, tanggal_latihan, latihan_hari_alt, latihan_times, tanpa_latihan, event_latihan(id,tanggal,jam,lokasi)')
-        .eq('is_draft', false)
-        .or(eventFilter.join(','));
-
-      if (evErr) throw evErr;
-
-      if (!events || events.length === 0) {
-        toast('Tidak ada Jadwal Misa / Latihan untuk besok (' + tomorrow + ')', { icon: 'ℹ️' });
-        setLoading(false);
-        return;
-      }
-
-      let totalSent = 0;
-
-      for (const ev of events) {
-        // Fetch assigned members for this event
-        const { data: assigns } = await supabase
-          .from('assignments')
-          .select('user_id')
-          .eq('event_id', ev.id);
-
-        if (!assigns || assigns.length === 0) continue;
-
-        const isTugas   = ev.tanggal_tugas === tomorrow;
-        const tomorrowSessions = trainingSessions(ev).filter(session => session.tanggal === tomorrow);
-        if (!isTugas && !tomorrowSessions.length) continue;
-        const eventName = ev.perayaan || ev.nama_event;
-
-        const notifType = isTugas ? 'REMINDER_TUGAS' : 'REMINDER_LATIHAN';
-        const notifTitle = isTugas ? `⏰ Pengingat H-1 Tugas Misa (${eventName})` : `🏋️ Pengingat H-1 Latihan (${eventName})`;
-        const notifBody = isTugas
-          ? `Besok (${tomorrow}) Anda bertugas di ${eventName}. Mohon persiapkan diri!`
-          : `Besok (${tomorrow}) ada latihan untuk ${eventName}. ${ev.tipe_event === 'Mingguan' ? 'Cukup hadir satu sesi pilihan. ' : ''}Lihat rincian pada Jadwal Saya.`;
-
-        const rows = assigns.map((a: any) => ({
-          user_id: a.user_id,
-          tipe: notifType,
-          judul: notifTitle,
-          pesan: notifBody,
-          link_url: '/jadwal-saya',
-          is_read: false,
-        }));
-
-        await insertNotifications(rows);
-        totalSent += rows.length;
-      }
-
-      toast.success(`⚡ Pengingat H-1 berhasil terkirim ke ${totalSent} petugas Misa besok!`);
+      const { data: count, error } = await supabase.rpc('send_tomorrow_schedule_reminders');
+      if (error) throw error;
+      toast.success(count ? `${count} pengingat tugas dan latihan terkirim.` : 'Tidak ada pengingat baru untuk besok.');
       loadHistory();
     } catch (err: any) {
       toast.error('Gagal generate pengingat: ' + err.message);

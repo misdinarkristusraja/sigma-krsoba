@@ -161,34 +161,32 @@ export function MajorMassSlotEditor({ slots, onChangeSlots }: MajorMassSlotEdito
               </div>
             </div>
 
-            {/* Rehearsal / Gladi Bersih config */}
-            <div className="p-2.5 rounded-xl bg-amber-500/5 border border-amber-500/20 text-xs space-y-2">
-              <span className="font-semibold text-[11px] text-amber-700 dark:text-amber-400 flex items-center gap-1.5">
-                <Clock size={13} /> Sesi Gladi Bersih / Latihan Khusus
-              </span>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                <div>
-                  <label className="text-[10px] text-gray-500 dark:text-slate-400 block mb-0.5">Tanggal Latihan</label>
-                  <input
-                    type="date"
-                    className="input text-xs py-1 bg-white dark:bg-slate-900"
-                    value={slot.rehearsalDate || ''}
-                    onChange={e => handleUpdateSlot(slot.id, { rehearsalDate: e.target.value })}
-                  />
-                </div>
-                <div>
-                  <label className="text-[10px] text-gray-500 dark:text-slate-400 block mb-0.5">Jam & Catatan Gladi</label>
-                  <input
-                    type="text"
-                    className="input text-xs py-1 bg-white dark:bg-slate-900"
-                    placeholder="18:00 (Pakaian Liturgi Lengkap)"
-                    value={slot.rehearsalNotes ? `${slot.rehearsalTime ? slot.rehearsalTime + ' - ' : ''}${slot.rehearsalNotes}` : (slot.rehearsalTime || '')}
-                    onChange={e => {
-                      const val = e.target.value;
-                      handleUpdateSlot(slot.id, { rehearsalTime: val.split(' ')[0] || '18:00', rehearsalNotes: val });
-                    }}
-                  />
-                </div>
+            <div className="space-y-2 rounded-xl border p-3">
+              <p className="font-semibold text-sm">Sesi latihan khusus</p>
+              {(slot.sessions ?? (slot.rehearsalDate ? [{ tanggal: slot.rehearsalDate, jam: slot.rehearsalTime || '', catatan: slot.rehearsalNotes }] : [])).map((session, index, sessions) => {
+                function update(patch: Partial<typeof session>) {
+                  handleUpdateSlot(slot.id, { sessions: sessions.map((item, i) => i === index ? { ...item, ...patch } : item) });
+                }
+                return <div key={index} className="grid gap-2 sm:grid-cols-4">
+                  <input aria-label="Tanggal latihan" type="date" className="input" value={session.tanggal} onChange={e => update({ tanggal: e.target.value })} />
+                  <input aria-label="Jam latihan WIB" type="time" className="input" value={session.jam.replace('.', ':')} onChange={e => update({ jam: e.target.value })} />
+                  <input aria-label="Catatan latihan" className="input" placeholder="Catatan sesi" value={session.catatan || ''} onChange={e => update({ catatan: e.target.value })} />
+                  <button type="button" className="btn-secondary" onClick={() => handleUpdateSlot(slot.id, { sessions: sessions.filter((_, i) => i !== index) })}>Hapus sesi</button>
+                </div>;
+              })}
+              <div className="flex flex-wrap items-center gap-3">
+                <button type="button" className="btn-secondary" onClick={() => {
+                  const sessions = slot.sessions ?? (slot.rehearsalDate ? [{ tanggal: slot.rehearsalDate, jam: slot.rehearsalTime || '', catatan: slot.rehearsalNotes }] : []);
+                  handleUpdateSlot(slot.id, { sessions: [...sessions, { tanggal: '', jam: '' }] });
+                }}>Tambah sesi</button>
+                <label className="text-sm">Minimal hadir
+                  <input type="number" min={1} max={20} className="input ml-2 w-20" value={slot.minSessions ?? 1} onChange={e => handleUpdateSlot(slot.id, { minSessions: e.target.valueAsNumber })} />
+                </label>
+                <label className="text-sm">Warna liturgi
+                  <select className="input ml-2" value={slot.color || 'Putih'} onChange={e => handleUpdateSlot(slot.id, { color: e.target.value })}>
+                    {['Putih','Merah','Ungu','Hijau','MerahMuda','Hitam'].map(color => <option key={color}>{color}</option>)}
+                  </select>
+                </label>
               </div>
             </div>
           </div>

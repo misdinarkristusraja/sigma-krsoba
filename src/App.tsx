@@ -7,6 +7,7 @@ import ErrorBoundary from './components/ui/ErrorBoundary';
 import { lazyWithRetry as lazy } from './lib/lazyWithRetry';
 import { shouldRedirectToChangePassword } from './lib/routeHelpers';
 
+const MajorMassPicPage   = lazy(() => import('./pages/MajorMassPicPage'));
 const LoginPage          = lazy(() => import('./pages/LoginPage'));
 const RegisterPage       = lazy(() => import('./pages/RegisterPage'));
 const DashboardPage      = lazy(() => import('./pages/DashboardPage'));
@@ -130,6 +131,8 @@ export default function App() {
               <Route path="/direktori"       element={<ProtectedRoute roles={PENG}><ErrorBoundary><DirectoryPage /></ErrorBoundary></ProtectedRoute>} />
               <Route path="/analisis"        element={<ProtectedRoute roles={PENG}><ErrorBoundary><AnalisisPage /></ErrorBoundary></ProtectedRoute>} />
               <Route path="/admin"           element={<ProtectedRoute roles={ADMIN}><ErrorBoundary><AdminPage /></ErrorBoundary></ProtectedRoute>} />
+
+              <Route path="/pic-misa-besar" element={<ErrorBoundary><MajorMassPicPage /></ErrorBoundary>} />
 
               {/* Pengurus Suite — PENG / STAFF roles only */}
               <Route path="/pengurus" element={<ProtectedRoute roles={PENG}><ErrorBoundary><PengurusLayout /></ErrorBoundary></ProtectedRoute>}>

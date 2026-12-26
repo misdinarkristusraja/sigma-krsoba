@@ -8,6 +8,10 @@ interface MajorMassPresetCardsProps {
 }
 
 export function MajorMassPresetCards({ onSelectPreset, selectedType }: MajorMassPresetCardsProps) {
+  const [easterDate, setEasterDate] = React.useState('');
+  const easter = new Date(easterDate + 'T00:00:00Z');
+  const validEaster = Number.isFinite(+easter) && easter.getUTCDay() === 0;
+
   const handleNatalPreset = () => {
     const year = new Date().getFullYear();
     const slots: MajorMassSlotConfig[] = [
@@ -69,71 +73,75 @@ export function MajorMassPresetCards({ onSelectPreset, selectedType }: MajorMass
   };
 
   const handlePekanSuciPreset = () => {
-    const year = new Date().getFullYear();
+    if (!validEaster) return;
+    const year = easter.getUTCFullYear();
+    const day = (offset: number) => new Date(+easter + offset * 86400000).toISOString().slice(0, 10);
     const slots: MajorMassSlotConfig[] = [
       {
         id: `ps-1`,
+        color: 'Merah',
         name: `Minggu Palma (08.00)`,
-        date: `${year}-03-29`,
+        date: day(-7),
         time: '08:00',
         quota: 8,
         priorityRank: 5,
-        rehearsalDate: `${year}-03-28`,
+        rehearsalDate: day(-8),
         rehearsalTime: '17:00',
         rehearsalNotes: 'Latihan Prosesi Daun Palma',
       },
       {
         id: `ps-2`,
         name: `Kamis Putih I (17.00)`,
-        date: `${year}-04-02`,
+        date: day(-3),
         time: '17:00',
         quota: 10,
         priorityRank: 3,
-        rehearsalDate: `${year}-03-31`,
+        rehearsalDate: day(-5),
         rehearsalTime: '18:00',
         rehearsalNotes: 'Latihan Pembasuhan Kaki & Tuguran',
       },
       {
         id: `ps-3`,
+        color: 'Merah',
         name: `Jumat Agung I (15.00)`,
-        date: `${year}-04-03`,
+        date: day(-2),
         time: '15:00',
         quota: 10,
         priorityRank: 4,
-        rehearsalDate: `${year}-04-01`,
+        rehearsalDate: day(-4),
         rehearsalTime: '18:00',
         rehearsalNotes: 'Latihan Penghormatan Salib',
       },
       {
         id: `ps-4`,
         name: `Vigili Paskah / Malam Paskah I (17.30)`,
-        date: `${year}-04-04`,
+        date: day(-1),
         time: '17:30',
         quota: 12,
         priorityRank: 1,
-        rehearsalDate: `${year}-04-03`,
+        rehearsalDate: day(-2),
         rehearsalTime: '19:00',
         rehearsalNotes: 'Latihan Upacara Cahaya & Air Suci',
       },
       {
         id: `ps-5`,
         name: `Vigili Paskah / Malam Paskah II (20.30)`,
-        date: `${year}-04-04`,
+        date: day(-1),
         time: '20:30',
         quota: 12,
         priorityRank: 2,
-        rehearsalDate: `${year}-04-03`,
+        rehearsalDate: day(-2),
         rehearsalTime: '20:30',
         rehearsalNotes: 'Latihan Upacara Cahaya & Air Suci Sesi 2',
       },
       {
         id: `ps-6`,
         name: `Misa Hari Raya Paskah (08.00)`,
-        date: `${year}-04-05`,
+        date: day(0),
         time: '08:00',
         quota: 8,
         priorityRank: 6,
-        rehearsalDate: `${year}-04-04`,
+        rehearsalDate: day(-1),
         rehearsalTime: '10:00',
         rehearsalNotes: 'Latihan Misa Hari Raya Paskah',
       },
@@ -152,6 +160,10 @@ export function MajorMassPresetCards({ onSelectPreset, selectedType }: MajorMass
 
   return (
     <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mb-6">
+      <label className="text-sm font-medium md:col-span-2">Tanggal Minggu Paskah (jadwal paroki)
+        <input type="date" className="input mt-1 max-w-xs" value={easterDate} onChange={e => setEasterDate(e.target.value)} />
+        {easterDate && !validEaster && <span className="ml-2 text-red-600">Pilih tanggal hari Minggu.</span>}
+      </label>
       <div
         onClick={handleNatalPreset}
         className={`p-4 rounded-2xl border-2 cursor-pointer transition-all flex flex-col justify-between ${
@@ -176,8 +188,10 @@ export function MajorMassPresetCards({ onSelectPreset, selectedType }: MajorMass
         </div>
       </div>
 
-      <div
+      <button
+        type="button"
         onClick={handlePekanSuciPreset}
+        disabled={!validEaster}
         className={`p-4 rounded-2xl border-2 cursor-pointer transition-all flex flex-col justify-between ${
           selectedType === 'pekan_suci'
             ? 'border-brand-600 dark:border-amber-500 bg-brand-50/70 dark:bg-slate-800/90 ring-2 ring-brand-500/20'
@@ -198,7 +212,7 @@ export function MajorMassPresetCards({ onSelectPreset, selectedType }: MajorMass
             </p>
           </div>
         </div>
-      </div>
+      </button>
     </div>
   );
 }

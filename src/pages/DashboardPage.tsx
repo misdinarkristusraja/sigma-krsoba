@@ -1,3 +1,4 @@
+import { jakartaDate } from '../lib/jakartaDate';
 import React from 'react';
 import { Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
@@ -48,7 +49,7 @@ export default function DashboardPage() {
 
   const { data: upcomingEvents, loading: loadingEvents } = useEvents(3);
   const { data: swapBoard }                              = useSwapRequests({ mode: 'board', limit: 5, userId: profile?.id });
-  const { data: mySchedule }                             = useSchedule(profile?.id);
+  const { data: mySchedule, error: scheduleError, refetch: reloadSchedule }                             = useSchedule(profile?.id);
   const { data: stats, loading: loadingStats }           = useMemberStats(profile?.id);
   const { isOpen: optinWindow }                          = useOptinWindow();
 
@@ -136,7 +137,7 @@ export default function DashboardPage() {
     setLoadingPStats(true);
     const today      = new Date();
     const monthStart = `${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,'0')}-01`;
-    const todayStr   = today.toISOString().split('T')[0];
+    const todayStr   = jakartaDate(today);
 
     const [
       { count: totalAktif },
@@ -156,17 +157,9 @@ export default function DashboardPage() {
         .gte('created_at', monthStart + 'T00:00:00'),
     ]);
 
-    const { data: assignedIds } = await supabase.from('assignments')
-      .select('user_id, events(tanggal_tugas)')
-      .gte('events.tanggal_tugas', monthStart)
-      .lte('events.tanggal_tugas', todayStr);
-
-    const { data: scannedIds } = await supabase.from('scan_records')
-      .select('user_id').gte('timestamp', monthStart + 'T00:00:00')
-      .in('scan_type', ['tugas','walkin_tugas']);
-
-    const scannedSet = new Set((scannedIds||[]).map((s: any) => s.user_id));
-    const absenCount = (assignedIds||[]).filter((a: any) => a.events && !scannedSet.has(a.user_id)).length;
+    const { count: absenCount } = await supabase.from('rekap_poin_acara')
+      .select('event_id, events!inner(tanggal_tugas)', { count: 'exact', head: true })
+      .eq('kondisi', 'K6').gte('events.tanggal_tugas', monthStart).lte('events.tanggal_tugas', todayStr);
 
     setPengurusStats({
       totalAktif:     totalAktif     || 0,
@@ -174,7 +167,7 @@ export default function DashboardPage() {
       scanBulanIni:   scanBulanIni   || 0,
       jadwalBulanIni: jadwalBulanIni || 0,
       tukarBulanIni:  tukarBulanIni  || 0,
-      absenBulanIni:  absenCount,
+      absenBulanIni:  absenCount ?? 0,
     });
     setLoadingPStats(false);
   }
@@ -358,7 +351,7 @@ export default function DashboardPage() {
           icon={<Calendar size={20} className="text-blue-500" />}
           label="Jadwal Mendatang"
           value={mySchedule.length}
-          sub="Tugas"
+          sub="Tugas dan latihan"
           color="bg-blue-50"
           index={2}
         />
@@ -417,6 +410,7 @@ export default function DashboardPage() {
           </div>
 
           {/* My schedule */}
+          {scheduleError && <p role="alert">Jadwal gagal dimuat. <button className="btn-secondary" onClick={() => void reloadSchedule()}>Coba lagi</button></p>}
           {mySchedule.length > 0 && (
             <div className="card">
               <div className="flex items-center justify-between mb-3">
@@ -428,13 +422,13 @@ export default function DashboardPage() {
                 </Link>
               </div>
               <div className="space-y-2">
-                {mySchedule.map((a, i) => (
-                  <div key={i} className="flex items-center gap-3 p-3 bg-brand-50 dark:bg-slate-800/90 rounded-xl border border-brand-100 dark:border-slate-700">
+                {mySchedule.map(a => (
+                  <div key={a.id} className="flex items-center gap-3 p-3 bg-brand-50 dark:bg-slate-800/90 rounded-xl border border-brand-100 dark:border-slate-700">
                     <CheckCircle size={16} className="text-brand-800 dark:text-amber-400 flex-shrink-0" />
                     <div>
-                      <p className="text-sm font-semibold text-gray-900 dark:text-slate-100">{a.events?.perayaan || a.events?.nama_event}</p>
+                      <p className="text-sm font-semibold text-gray-900 dark:text-slate-100">{a.kind} · {a.name}</p>
                       <p className="text-xs text-gray-500 dark:text-slate-400">
-                        {formatDate(effectiveDate(a.events?.tanggal_tugas, a.slot_number, a.events?.tipe_event, a.events?.draft_note), 'EEEE, dd MMM')} · {slotLabel(a.slot_number, a.events?.tipe_event, a.events?.draft_note, a.events?.tanggal_tugas)}
+                        {formatDate(a.date, 'EEEE, dd MMM')}{a.time ? ' · ' + a.time + ' WIB' : ''}{a.location ? ' · ' + a.location : ''}{a.status ? ' · ' + a.status : ''}
                       </p>
                     </div>
                   </div>

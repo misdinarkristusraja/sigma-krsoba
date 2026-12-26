@@ -95,6 +95,7 @@ export function MajorMassWizardModal({ isOpen, onClose, onComplete }: MajorMassW
     }
   }, [isOpen, slots.length]);
 
+  const requestId = React.useRef<string | undefined>(undefined);
   if (!isOpen) return null;
 
   const handleSelectPreset = (
@@ -122,6 +123,7 @@ export function MajorMassWizardModal({ isOpen, onClose, onComplete }: MajorMassW
       setMemberPool(pool);
 
       const result = allocateMajorMassSlots(pool, slots, rules, majorMassRotation(rotation));
+      requestId.current = crypto.randomUUID();
       setAllocation(result);
       setCurrentStep(3);
       toast.success(`Simulasi berhasil! Terpilih alokasi untuk ${slots.length} misa.`, { id: tid });
@@ -133,7 +135,7 @@ export function MajorMassWizardModal({ isOpen, onClose, onComplete }: MajorMassW
   };
 
   const handleSaveSeries = async (isDraft: boolean) => {
-    if (!allocation) return;
+    if (!allocation || (!isDraft && rules.seriesType === 'pekan_suci')) return;
     setSaving(true);
     const tid = 'save-series';
     try {
@@ -151,7 +153,7 @@ export function MajorMassWizardModal({ isOpen, onClose, onComplete }: MajorMassW
           pending.set(id, dates);
         }
       }
-      const createdIds = await persistMajorMassSeries(supabase, allocation, rules, isDraft);
+      const createdIds = await persistMajorMassSeries(supabase, allocation, rules, isDraft, requestId.current);
       toast.success(
         `✅ Berhasil membuat ${createdIds.length} jadwal Misa Besar (${isDraft ? 'DRAFT' : 'PUBLISHED'}).`,
         { id: tid, duration: 5000 }
@@ -454,7 +456,7 @@ export function MajorMassWizardModal({ isOpen, onClose, onComplete }: MajorMassW
                 >
                   <Save size={15} /> Simpan DRAFT
                 </button>
-                <button
+                {rules.seriesType !== 'pekan_suci' && <button
                   type="button"
                   disabled={saving}
                   onClick={() => handleSaveSeries(false)}
@@ -462,7 +464,8 @@ export function MajorMassWizardModal({ isOpen, onClose, onComplete }: MajorMassW
                 >
                   {saving ? <Loader2 size={15} className="animate-spin" /> : <Send size={15} />}
                   Publish Jadwal
-                </button>
+                </button>}
+                {rules.seriesType === 'pekan_suci' && <span className="text-xs">Tinjau dan terbitkan lewat Dashboard PIC.</span>}
               </>
             )}
           </div>

@@ -1,3 +1,4 @@
+import { useSearchParams } from 'react-router-dom';
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import jsQR from 'jsqr';
 import { supabase as supabaseTyped } from '../lib/supabase';
@@ -16,6 +17,8 @@ import toast from 'react-hot-toast';
 const AUTO_RETURN_SEC = 3;
 
 export default function ScanLatihanPage() {
+  const [searchParams] = useSearchParams();
+  const requestedEvent = searchParams.get('event');
   const { profile, canScan } = useAuth();
   const videoRef    = useRef<HTMLVideoElement>(null);
   const canvasRef   = useRef<HTMLCanvasElement>(null);
@@ -61,9 +64,10 @@ export default function ScanLatihanPage() {
         .limit(100);
       if (error) toast.error('Gagal memuat acara: ' + error.message);
       setEvents(data || []);
+      if (requestedEvent) setSelectedEvent((data || []).find((event: any) => event.id === requestedEvent) || null);
       setLoadingSetup(false);
     })();
-  }, []);
+  }, [requestedEvent]);
 
   // ── Load sesi latihan saat event dipilih ─────────────────────
   useEffect(() => {

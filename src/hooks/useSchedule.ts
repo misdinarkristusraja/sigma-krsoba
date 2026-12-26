@@ -1,52 +1,49 @@
 import { useState, useEffect, useCallback } from 'react';
-import { supabase } from '@/lib/supabase';
-import { effectiveDate, todayStr } from '@/lib/swapUtils';
+import { supabase as client } from '@/lib/supabase';
+import { todayStr } from '@/lib/swapUtils';
+import { assignmentAgenda, type AgendaAssignment } from '@/lib/assignmentAgenda';
+import { fetchAllPages } from '@/lib/pagination';
 
-interface ScheduleAssignment {
-  id: string;
-  slot_number: number;
-  events: {
-    nama_event: string;
-    tanggal_tugas: string;
-    perayaan?: string;
-    tipe_event: string;
-    draft_note?: string;
-  } | null;
-}
+const supabase = client as any;
+type AgendaItem = ReturnType<typeof assignmentAgenda>[number] & { status?: string };
 
 export function useSchedule(userId?: string) {
-  const [data,    setData]    = useState<ScheduleAssignment[]>([]);
+  const [data, setData] = useState<AgendaItem[]>([]);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(false);
 
   const load = useCallback(async () => {
-    if (!userId) return;
+    if (!userId) { setData([]); return; }
     setLoading(true);
-    const today = todayStr();
-    const { data: rows } = await supabase
-      .from('assignments')
-      .select('id, slot_number, events!inner(nama_event, tanggal_tugas, perayaan, tipe_event, draft_note)')
-      .eq('user_id', userId)
-      .gte('events.tanggal_tugas', today)
-      .eq('events.is_draft', false)
-      .limit(50);
+    setError(false);
+    try {
+      const today = todayStr();
+      const assignments = await fetchAllPages<AgendaAssignment>((from, to) => supabase
+        .from('assignments')
+        .select('id,slot_number,events!inner(id,nama_event,tanggal_tugas,perayaan,tipe_event,draft_note,jumlah_misa,tanpa_latihan,tanggal_latihan,latihan_hari_alt,latihan_times,event_latihan(id,tanggal,jam,lokasi))')
+        .eq('user_id', userId).eq('events.is_draft', false).neq('events.status_event', 'Sudah_Lewat')
+        .order('id').range(from, to));
 
-    const filtered = (rows || [])
-      .filter((d: any) => {
-        if (!d.events || d.events.tipe_event === 'Misa_Harian') return false;
-        const eff = effectiveDate(d.events.tanggal_tugas, d.slot_number, d.events.tipe_event, d.events.draft_note);
-        return !!(eff && eff >= today);
-      })
-      .sort((a: any, b: any) => {
-        const effA = effectiveDate(a.events?.tanggal_tugas, a.slot_number, a.events?.tipe_event, a.events?.draft_note) || '';
-        const effB = effectiveDate(b.events?.tanggal_tugas, b.slot_number, b.events?.tipe_event, b.events?.draft_note) || '';
-        return effA.localeCompare(effB);
-      })
-      .slice(0, 6);
-    setData(filtered as ScheduleAssignment[]);
-    setLoading(false);
+      const agenda = assignments.flatMap(assignmentAgenda).filter(item => item.date >= today)
+        .sort((a, b) => a.date.localeCompare(b.date) || (a.time || '99:99').localeCompare(b.time || '99:99') || a.id.localeCompare(b.id))
+        .slice(0, 8);
+      const eventIds = [...new Set(agenda.map(item => item.eventId))];
+      const { data: scans, error: scanError } = eventIds.length ? await supabase.from('scan_records')
+        .select('event_id,latihan_id,scan_type,is_anomaly,anomaly_review_status')
+        .eq('user_id', userId).in('event_id', eventIds) : { data: [], error: null };
+      setData(agenda.map(item => ({
+        ...item, status: scanError ? undefined : (scans || []).some((row: any) =>
+          row.event_id === item.eventId && (item.kind === 'Latihan' ? row.latihan_id === item.sessionId : row.scan_type.endsWith('tugas'))
+          && (!row.is_anomaly || row.anomaly_review_status === 'approved')) ? 'Hadir' : 'Terjadwal',
+      })));
+    } catch {
+      setData([]);
+      setError(true);
+    } finally {
+      setLoading(false);
+    }
   }, [userId]);
 
-  useEffect(() => { load(); }, [load]);
-
-  return { data, loading, refetch: load };
+  useEffect(() => { void load(); }, [load]);
+  return { data, loading, error, refetch: load };
 }
