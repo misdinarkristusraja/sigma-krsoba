@@ -1,3 +1,4 @@
+import {parseReplacements} from '../lib/replacementList';
 import { useEffect, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import { formatWIB } from '../lib/utils';
@@ -13,6 +14,7 @@ export default function DutyRoster({ revision }: { revision:number }) {
   const [key,setKey] = useState('');
   const [list,setList] = useState<Person[]>([]);
   const [busy,setBusy] = useState(false);
+  const [suggestions,setSuggestions]=useState<ReturnType<typeof parseReplacements>|null>(null);
   const [version,setVersion] = useState(0);
   const slot = slots.find(s => s.event_id + '/' + s.slot === key);
   useEffect(() => {
@@ -49,11 +51,28 @@ export default function DutyRoster({ revision }: { revision:number }) {
   return <section className="card space-y-3">
     <h2 className="font-semibold">Pemeriksaan PIC per jam misa</h2>
     {!slots.length && <p className="text-sm">Belum ada jam misa terbit yang terhubung ke akun ini. Minta administrator memeriksa pilihan PIC dan waktu misa.</p>}
-    <select className="input" aria-label="Jadwal PIC"  value={key} disabled={busy} onChange={e=>setKey(e.target.value)}>
+    <select className="input" aria-label="Jadwal PIC"  value={key} disabled={busy} onChange={e=>{setSuggestions(null);setKey(e.target.value);}}>
       <option value="">Pilih jadwal PIC</option>
       {slots.map(s=><option key={s.event_id+'/'+s.slot} value={s.event_id+'/'+s.slot}>{formatWIB(s.starts_at,'dd MMM yyyy HH:mm')} WIB · {s.name} · Misa {s.slot}</option>)}
     </select>
     {slot && <p className="text-sm">Hadir {list.filter(p=>p.state==='present').length} dari {list.length} posisi. Periksa setiap posisi sebelum penutupan pukul 23.59 WIB. Catat kehadiran di halaman Scan.</p>}
+    {slot && list.length>0 && <details key={key} className="rounded-lg border p-3">
+      <summary className="cursor-pointer font-semibold">Periksa daftar pengganti</summary>
+      <p className="text-sm my-2">Tempel daftar untuk tanggal yang dipilih. Periksa tanggal dan identitas secara manual. Usulan tidak mengubah jadwal atau presensi.</p>
+      <form onSubmit={e=>{
+        e.preventDefault();
+        const field=e.currentTarget.elements.namedItem('notice') as HTMLTextAreaElement;
+        setSuggestions(parseReplacements(field.value,slot.starts_at,list.map(p=>p.name)));
+        field.value='';
+      }}>
+        <textarea className="input" name="notice" maxLength={16000} required autoComplete="off" aria-label="Daftar pengganti"
+          placeholder={'Misa Minggu pagi jam 8\nNama petugas / Nama pengganti'}/>
+        <button type="submit" className="btn-outline my-2">Periksa di perangkat ini</button>
+      </form>
+      {suggestions && !suggestions.length && <p>Tidak ada pasangan yang cocok dengan hari dan jam ini.</p>}
+      {suggestions?.map(({from,to,check})=><p key={from+'/'+to}>{from} → {to} · {check}</p>)}
+      {suggestions && <button className="btn-ghost" onClick={()=>setSuggestions(null)}>Bersihkan</button>}
+    </details>}
     {list.map(row=><div key={row.id} className="flex flex-wrap gap-3 border-t py-2 items-center">
       <span className="flex-1">{row.ordinal}. {row.name} · {labels[row.state]}</span>
       {['unknown','absent','excused'].includes(row.state) && <select className="input w-auto" disabled={busy} aria-label={'Keputusan '+row.name}
