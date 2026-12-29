@@ -41,7 +41,7 @@ const KONDISI_LABELS: Record<string, { label: string; color: string; icon: strin
   K2:  { label: 'Hadir Lengkap (lama)',       color: 'text-green-600',   icon: '⭐' },
   K3:  { label: 'Hadir Tugas (lama)',         color: 'text-blue-600',    icon: '✓'  },
   K4:  { label: 'Mengganti (lama)',           color: 'text-sky-600',     icon: '↑'  },
-  K5:  { label: 'Hadir Latihan (lama)',       color: 'text-teal-600',    icon: '+'  },
+  K5:  { label: 'Izin disetujui',       color: 'text-teal-600',    icon: '+'  },
 };
 
 export default function DashboardPage() {

@@ -320,17 +320,8 @@ export default function ScanPage() {
       if (assignmentError) { showResult({ status:'error', message:'Gagal memeriksa penugasan latihan.', member }); return; }
       const selected = selectTrainingCandidate(candidates, (assignments || []).map((a: any) => a.event_id));
       const context = { member, raw, isAnomaly, candidates };
-      const recordTraining = async () => {
-        if (!selected) { setTrainingChoice(context); return; }
-        await saveSelectedTraining(context, selected);
-      };
-      if (dutyOptions.length && parsed.type !== 'latihan') {
-        setScanChoice({ name: member.nama_panggilan, options: [
-          ...dutyOptions, { label: 'Catat latihan', save: recordTraining },
-        ] });
-      } else {
-        await recordTraining();
-      }
+      if (!selected) { setTrainingChoice(context); return; }
+      await saveSelectedTraining(context, selected);
       return;
     }
 
@@ -400,7 +391,7 @@ export default function ScanPage() {
     setOvCustom('');
     setOvSubmitting(false);
     setOvReplacedUserId(null);
-    setOverrideTab('substitusi');
+    setOverrideTab(opts.raw.startsWith('manual:') ? 'manual' : 'substitusi');
     setUnscannedMembers([]);
 
   }

@@ -1,3 +1,4 @@
+import { fetchAllPages } from '../lib/pagination';
 import { recapStart } from '../lib/servicePeriod';
 import { jakartaDate } from '../lib/jakartaDate';
 import React, { useState, useEffect, useCallback } from 'react';
@@ -28,7 +29,7 @@ const KONDISI_INFO: Record<string, { label: string; short: string; color: string
   K2:  { label: 'Hadir Lengkap', short: 'Hadir Lengkap', color: 'bg-emerald-100 text-emerald-900', bar: '#16a34a' },
   K3:  { label: 'Hadir Tugas', short: 'Hadir Tugas', color: 'bg-blue-100 text-blue-900', bar: '#3b82f6' },
   K4:  { label: 'Mengganti', short: 'Mengganti', color: 'bg-sky-100 text-sky-900', bar: '#0ea5e9' },
-  K5:  { label: 'Hadir Latihan', short: 'Hadir Latihan', color: 'bg-teal-100 text-teal-900', bar: '#14b8a6' },
+  K5:  { label: 'Izin disetujui', short: 'Izin', color: 'bg-teal-100 text-teal-900', bar: '#14b8a6' },
 };
 const MONTH_NAMES = ['','Jan','Feb','Mar','Apr','Mei','Jun','Jul','Agu','Sep','Okt','Nov','Des'];
 
@@ -78,6 +79,9 @@ export default function RecapPage() {
   const [dateFrom,  setDateFrom] = useState(recapStart(3));
   const [preset, setPreset] = useState<number | null | undefined>(3);
   const [dateTo,    setDateTo]   = useState(jakartaDate(new Date()));
+  const personalRequest = React.useRef(0);
+  const allRequest = React.useRef(0);
+  const [filters,setFilters] = useState<Record<string,string>>({});
   const [searchName,setSearch]   = useState('');
 
   const [rekapMinggu, setRekap]   = useState<any[]>([]);
@@ -129,31 +133,24 @@ export default function RecapPage() {
   const loadPersonal = useCallback(async () => {
     const uid = selUser || profile?.id;
     if (!uid) return;
+    const request = ++personalRequest.current;
     setLoading(true);
-
-    const [{ data: assigns }, { data: scans }, { data: swapsData }, { data: userProfile }, { data: eventRows, error: recapError }]: any[] = await Promise.all([
-      supabase.from('assignments')
-        .select('id, event_id, events(tanggal_tugas, tanggal_latihan, tipe_event, is_draft)')
-        .eq('user_id', uid),
-      supabase.from('scan_records')
-        .select('scan_type, timestamp, is_walk_in, event_id, is_anomaly, anomaly_review_status, events(tanggal_tugas,tipe_event,is_draft)')
-        .eq('user_id', uid)
-        .order('timestamp', { ascending: false }),
-      supabase.from('swap_requests')
-        .select('assignment_id, status, created_at')
-        .eq('requester_id', uid),
-      supabase.from('users').select('role').eq('id', uid).single(),
-      supabase.from('rekap_poin_acara').select('*, service_date, events!inner(nama_event, perayaan, tanggal_tugas, is_draft)').eq('user_id', uid).order('week_start', { ascending: false }),
+    setRekap([]); setHarian([]); setRawRekap(null); setLastUpd(null);
+    try {
+    const [assigns, scans, swapsData, eventRows] = await Promise.all([
+      fetchAllPages<any>((a,b)=>supabase.from('assignments')
+        .select('id,event_id,events(tanggal_tugas,tanggal_latihan,tipe_event,is_draft)')
+        .eq('user_id',uid).order('id').range(a,b)),
+      fetchAllPages<any>((a,b)=>supabase.from('scan_records')
+        .select('scan_type,timestamp,is_walk_in,event_id,is_anomaly,anomaly_review_status,events(tanggal_tugas,tipe_event,is_draft)')
+        .eq('user_id',uid).order('timestamp',{ascending:false}).order('id').range(a,b)),
+      fetchAllPages<any>((a,b)=>supabase.from('swap_requests').select('assignment_id,status,created_at')
+        .eq('requester_id',uid).order('id').range(a,b)),
+      fetchAllPages<any>((a,b)=>supabase.from('rekap_poin_acara')
+        .select('*,service_date,events!inner(nama_event,perayaan,tanggal_tugas,is_draft)')
+        .eq('user_id',uid).order('week_start',{ascending:false}).order('event_id').range(a,b)),
     ]);
-    if (recapError) {
-      import('react-hot-toast').then(({default:t}) => t.error('Gagal memuat rekap acara: ' + recapError.message));
-      setLoading(false);
-      return;
-    }
-
-    const userRole = userProfile?.role || '';
-    const isStaff  = ['Administrator','Pelatih'].includes(userRole);
-
+    if(request!==personalRequest.current) return;
     const filteredAssigns = (assigns || [])
       .filter((a: any) => a.events && a.events.tipe_event !== 'Misa_Harian' && !a.events.is_draft)
       .map((a: any) => ({
@@ -163,7 +160,7 @@ export default function RecapPage() {
         tanggal_latihan:a.events.tanggal_latihan,
       }));
 
-    const rekap = isStaff ? [] : (eventRows || []).map(toEventRecapRow)
+    const rekap = eventRows.map(toEventRecapRow)
       .filter((r: any) => !r.events?.is_draft && r.event_date && (!dateFrom || r.event_date >= dateFrom) && (!dateTo || r.event_date <= dateTo));
     const harian = buildRekapHarian(scans || [], dateFrom, dateTo);
 
@@ -180,51 +177,30 @@ export default function RecapPage() {
       latihan: rekap.filter((r: any) => r.is_hadir_latihan).length,
       tugas: rekap.filter((r: any) => r.is_hadir_tugas).length,
     };
-    if (isStaff) { setLoading(false); return; }
+
 
     setRekap(rekap);
     setHarian(harian);
     setRawRekap(raw);
     setLastUpd(new Date());
-    setLoading(false);
+    } catch {
+      if(request===personalRequest.current) import('react-hot-toast').then(({default:t})=>t.error('Data belum lengkap. Coba muat ulang.'));
+    } finally { if(request===personalRequest.current) setLoading(false); }
   }, [selUser, profile?.id, dateFrom, dateTo]);
 
   useEffect(() => { if (tab === 'personal') loadPersonal(); }, [tab, loadPersonal]);
 
   async function loadAll() {
-    setAllLoad(true);
-    const { data: members } = await supabase.from('users')
-      .select('id, nama_panggilan, lingkungan, pendidikan')
-      .eq('status','Active')
-      .in('role', DUTY_PARTICIPANT_ROLES)
-      .order('nama_panggilan');
-    if (!members?.length) { setAllLoad(false); return; }
-
-    const LIMIT = 1000;
-    
-    async function fetchAll(table: any, query: any) {
-      const rows: any[] = [];
-      let from = 0;
-      while (true) {
-        const { data, error } = await query(table).range(from, from + LIMIT - 1);
-        if (error) throw error;
-        if (!data?.length) break;
-        rows.push(...data);
-        if (data.length < LIMIT) break;
-        from += LIMIT;
-      }
-      return rows;
-    }
-
-    let allRows: any[];
+    const request = ++allRequest.current;
+    setAllLoad(true); setAllRekap([]);
     try {
-      allRows = await fetchAll('rekap_poin_acara', (t: any) => supabase.from(t)
-        .select('*, service_date, events!inner(nama_event, perayaan, tanggal_tugas, is_draft)').order('event_id').order('user_id'));
-    } catch (error: any) {
-      import('react-hot-toast').then(({default:t}) => t.error('Gagal memuat rekap acara: ' + error.message));
-      setAllLoad(false);
-      return;
-    }
+    const [members,allRows] = await Promise.all([
+      fetchAllPages<any>((a,b)=>supabase.from('users').select('id,nama_panggilan,lingkungan,pendidikan,wilayah,role,status_jadwal')
+        .eq('status','Active').in('role', DUTY_PARTICIPANT_ROLES).order('nama_panggilan').order('id').range(a,b)),
+      fetchAllPages<any>((a,b)=>supabase.from('rekap_poin_acara')
+        .select('*,service_date,events!inner(nama_event,perayaan,tanggal_tugas,is_draft)').order('event_id').order('user_id').range(a,b)),
+    ]);
+    if(request!==allRequest.current) return;
 
     const result = members.map((m: any) => {
       const rows = allRows.filter((r: any) => r.user_id === m.id).map(toEventRecapRow)
@@ -232,11 +208,13 @@ export default function RecapPage() {
       const k6    = rows.filter((r: any) => r.kondisi === 'K6').length;
       const hadir = rows.filter((r: any) => r.is_hadir_tugas).length;
       const kCounts: Record<string,any> = {};
-      ['K1','K2a','K2b','K3a','K3b','K3c','K4a','K4c','K6'].forEach((k: any) => { kCounts[k] = rows.filter((r: any)=>r.kondisi===k).length; });
-      return { ...m, rows, k6, hadir, minggu: rows.length, kCounts };
+      ['K1','K2a','K2b','K3a','K3b','K3c','K4a','K4c','K5','K6'].forEach((k: any) => { kCounts[k] = rows.filter((r: any)=>r.kondisi===k).length; });
+      return { ...m, ...kCounts, jadwal: rows.filter(r=>r.is_dijadwalkan).length, rows, k6, hadir, minggu: rows.length, kCounts };
     });
     setAllRekap(result);
-    setAllLoad(false);
+    } catch {
+      if(request===allRequest.current) import('react-hot-toast').then(({default:t})=>t.error('Rekap belum lengkap. Ekspor ditahan.'));
+    } finally { if(request===allRequest.current) setAllLoad(false); }
   }
 
   useEffect(() => {
@@ -266,14 +244,16 @@ export default function RecapPage() {
   const hadirCount = rekapMinggu.filter((r: any) => r.is_hadir_tugas).length;
   const k6Count    = rekapMinggu.filter((r: any) => r.kondisi === 'K6').length;
   const kondisiCnt = Object.fromEntries(
-    ['K1','K2a','K2b','K3a','K3b','K3c','K4a','K4c','K6'].map(k => [k, rekapMinggu.filter((r: any)=>r.kondisi===k).length])
+    ['K1','K2a','K2b','K3a','K3b','K3c','K4a','K4c','K5','K6'].map(k => [k, rekapMinggu.filter((r: any)=>r.kondisi===k).length])
   );
 
   const attendanceRate = rawRekap && rawRekap.jadwal > 0
     ? Math.round((rekapMinggu.filter(r => r.is_dijadwalkan && r.is_hadir_tugas).length / rawRekap.jadwal) * 100)
     : null;
 
+  const dimensions = {wilayah:'Wilayah',lingkungan:'Lingkungan',role:'Peran',status_jadwal:'Kesiapan'};
   const filteredAll = allRekap
+    .filter(m=>Object.entries(filters).every(([key,v])=>!v || m[key]===v))
     .filter((m: any) => !searchName ||
       m.nama_panggilan?.toLowerCase().includes(searchName.toLowerCase()) ||
       m.lingkungan?.toLowerCase().includes(searchName.toLowerCase())
@@ -285,7 +265,7 @@ export default function RecapPage() {
 
   function handleExport() {
     if (tab === 'all') {
-      const columns = ['id', 'nama_panggilan', 'lingkungan', 'minggu', 'hadir', 'k6'];
+      const columns = ['id', 'nama_panggilan', 'lingkungan','wilayah','role','status_jadwal','minggu','jadwal','hadir','K1','K2a','K2b','K3a','K3b','K3c','K4a','K4c','K5','K6'];
       downloadCSV(filteredAll, columns.map(key => ({ key, label: key === 'minggu' ? 'jumlah_acara' : key })), 'rekap-semua-' + dateFrom + '-' + dateTo + '.csv');
       return;
     }
@@ -323,7 +303,7 @@ export default function RecapPage() {
         </div>
         <div className="flex gap-2">
           <button onClick={tab === 'all' ? loadAll : loadPersonal} className="btn-ghost p-2"><RefreshCw size={16}/></button>
-          <button onClick={handleExport} className="btn-outline gap-2 transition-all hover:scale-105 active:scale-95"><Download size={16}/> CSV</button>
+          <button disabled={tab==='all' ? allLoading || !filteredAll.length : loading || !rawRekap} onClick={handleExport} className="btn-outline gap-2 transition-all hover:scale-105 active:scale-95"><Download size={16}/> CSV</button>
           <button onClick={exportToCalendar} className="btn-outline gap-2 text-sm transition-all hover:scale-105 active:scale-95">
             <Calendar size={15}/> Google Cal
           </button>
@@ -432,7 +412,7 @@ export default function RecapPage() {
               <div className="card">
                 <h3 className="font-semibold text-gray-700 mb-3 text-sm">Rincian Frekuensi Kategori Kehadiran (Status K)</h3>
                 <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
-                  {['K1','K2a','K2b','K3a','K3b','K3c','K4a','K4c','K6'].map(k=>{
+                  {['K1','K2a','K2b','K3a','K3b','K3c','K4a','K4c','K5','K6'].map(k=>{
                     const info = KONDISI_INFO[k];
                     if (!info) return null;
                     const cnt  = kondisiCnt[k]||0;
@@ -526,6 +506,11 @@ export default function RecapPage() {
       {tab === 'all' && isPengurus && (
         <div className="card overflow-hidden p-0">
           <div className="px-4 py-3 border-b border-gray-100 flex items-center justify-between flex-wrap gap-2">
+            {Object.entries(dimensions).map(([key,label])=><select key={key} aria-label={label} className="input w-auto" value={filters[key]||''}
+              onChange={e=>setFilters({...filters,[key]:e.target.value})}>
+              <option value="">Semua {label}</option>
+              {[...new Set(allRekap.map(m=>m[key]).filter(Boolean))].sort().map(v=><option key={v}>{v}</option>)}
+            </select>)}
             <h3 className="font-semibold text-gray-700">Rekap Status Kehadiran Semua Anggota</h3>
             <div className="flex items-center gap-2">
               <span className="text-xs text-gray-400">{filteredAll.length} anggota</span>
@@ -539,7 +524,7 @@ export default function RecapPage() {
                   <th className="w-8">#</th>
                   <th>Nama</th>
                   <th>Lingkungan</th>
-                  <th>Hadir</th>
+                  <th>Jadwal</th><th>Hadir</th>
                   <th title="Substitusi Ideal (Mengganti + Latihan)">K1</th>
                   <th title="Tugas Utama Ideal">K2a</th>
                   <th title="Tugas Swap Ideal">K2b</th>
@@ -548,13 +533,13 @@ export default function RecapPage() {
                   <th title="Tugas Swap Standar">K3c</th>
                   <th title="Partisipasi Latihan">K4a</th>
                   <th title="Latihan Mandiri">K4c</th>
-                  <th title="Absen Tanpa Keterangan" className="text-red-600 font-bold">K6 (Absen)</th>
+                  <th>K5 (Izin)</th><th title="Absen Tanpa Keterangan" className="text-red-600 font-bold">K6 (Absen)</th>
                   <th>Acara</th>
                 </tr>
               </thead>
               <tbody>
                 {allLoading ? (
-                  <tr><td colSpan={14} className="text-center py-8 text-gray-400">Menghitung rekap semua anggota...</td></tr>
+                  <tr><td colSpan={16} className="text-center py-8 text-gray-400">Menghitung rekap semua anggota...</td></tr>
                 ) : pgAllRekap.paged.map((m: any,i: number)=>{
                   const globalIdx = (pgAllRekap.page - 1) * pgAllRekap.pageSize + i + 1;
                   return (
@@ -562,7 +547,7 @@ export default function RecapPage() {
                       <td className="text-gray-400 dark:text-slate-400 font-mono text-[10px]">{globalIdx}</td>
                       <td className="font-semibold text-gray-900 dark:text-slate-100">{m.nama_panggilan}</td>
                       <td className="text-gray-500 dark:text-slate-300 text-[11px]">{m.lingkungan}</td>
-                      <td className="font-bold text-blue-700 dark:text-blue-400">{m.hadir}</td>
+                      <td>{m.jadwal}</td><td className="font-bold text-blue-700 dark:text-blue-400">{m.hadir}</td>
                       <td className={`text-center ${m.kCounts?.K1 > 0 ? 'font-bold text-purple-700 dark:text-purple-400' : 'text-gray-300 dark:text-slate-600'}`}>{m.kCounts?.K1 || 0}</td>
                       <td className={`text-center ${m.kCounts?.K2a > 0 ? 'font-bold text-emerald-700 dark:text-emerald-400' : 'text-gray-300 dark:text-slate-600'}`}>{m.kCounts?.K2a || 0}</td>
                       <td className={`text-center ${m.kCounts?.K2b > 0 ? 'font-bold text-green-700 dark:text-green-400' : 'text-gray-300 dark:text-slate-600'}`}>{m.kCounts?.K2b || 0}</td>
@@ -570,7 +555,7 @@ export default function RecapPage() {
                       <td className={`text-center ${m.kCounts?.K3b > 0 ? 'font-bold text-sky-700 dark:text-sky-400' : 'text-gray-300 dark:text-slate-600'}`}>{m.kCounts?.K3b || 0}</td>
                       <td className={`text-center ${m.kCounts?.K3c > 0 ? 'font-bold text-cyan-700 dark:text-cyan-400' : 'text-gray-300 dark:text-slate-600'}`}>{m.kCounts?.K3c || 0}</td>
                       <td className={`text-center ${m.kCounts?.K4a > 0 ? 'font-bold text-teal-700 dark:text-teal-400' : 'text-gray-300 dark:text-slate-600'}`}>{m.kCounts?.K4a || 0}</td>
-                      <td className={`text-center ${m.kCounts?.K4c > 0 ? 'font-bold text-yellow-700 dark:text-amber-400' : 'text-gray-300 dark:text-slate-600'}`}>{m.kCounts?.K4c || 0}</td>
+                      <td className={`text-center ${m.kCounts?.K4c > 0 ? 'font-bold text-yellow-700 dark:text-amber-400' : 'text-gray-300 dark:text-slate-600'}`}>{m.kCounts?.K4c || 0}</td><td>{m.K5}</td>
                       <td className={`text-center font-bold ${m.k6 > 0 ? 'text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/40' : 'text-gray-300 dark:text-slate-600'}`}>{m.k6}</td>
                       <td className="text-gray-500 dark:text-slate-300">{m.minggu}</td>
                     </tr>

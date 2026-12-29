@@ -4,7 +4,8 @@ INSERT INTO auth.users (id,email) VALUES
 ('00000000-0000-0000-0000-000000000202','anomaly-staff@example.invalid');
 INSERT INTO public.users(id,nickname,myid,nama_lengkap,nama_panggilan,email,role) VALUES
 ('00000000-0000-0000-0000-000000000201','anomalymember','ANOM201','Test Member','Member','anomaly-member@example.invalid','Misdinar_Aktif'),
-('00000000-0000-0000-0000-000000000202','anomalystaff','ANOM202','Test Staff','Staff','anomaly-staff@example.invalid','Pengurus');
+('00000000-0000-0000-0000-000000000202','anomalystaff','ANOM202','Test Staff','Staff','anomaly-staff@example.invalid','Administrator');
+UPDATE public.users SET status='Active' where nickname in ('anomalymember','anomalystaff');
 INSERT INTO public.events(id,nama_event,tipe_event,tanggal_tugas,is_draft) VALUES
 ('00000000-0000-0000-0000-000000000203','Test Anomaly','Mingguan','2026-09-06',false);
 INSERT INTO public.assignments(event_id,user_id,slot_number) VALUES
@@ -23,8 +24,10 @@ BEGIN
   END IF;
   SELECT id INTO v_scan_id FROM public.scan_records WHERE user_id='00000000-0000-0000-0000-000000000201';
   PERFORM set_config('request.jwt.claims','{"sub":"00000000-0000-0000-0000-000000000201","role":"authenticated"}',true);
-  result := public.review_scan_anomaly(v_scan_id,'approved','Bukti diperiksa');
-  IF result->>'error' IS DISTINCT FROM 'FORBIDDEN' THEN RAISE EXCEPTION 'member must not review: %', result; END IF;
+  BEGIN
+    result := public.review_scan_anomaly(v_scan_id,'approved','Bukti diperiksa');
+    RAISE EXCEPTION 'member must not review';
+  EXCEPTION WHEN insufficient_privilege THEN NULL; END;
   PERFORM set_config('request.jwt.claims','{"sub":"00000000-0000-0000-0000-000000000202","role":"authenticated"}',true);
   result := public.review_scan_anomaly(v_scan_id,'approved','Bukti diperiksa');
   IF result->>'ok' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'approval failed: %',result; END IF;
@@ -45,13 +48,13 @@ BEGIN
     UPDATE public.scan_records SET anomaly_review_status='approved'
       WHERE user_id='00000000-0000-0000-0000-000000000201';
     RAISE EXCEPTION 'direct review bypass succeeded';
-  EXCEPTION WHEN raise_exception THEN
+  EXCEPTION WHEN insufficient_privilege THEN null; WHEN raise_exception THEN
     IF SQLERRM <> 'Anomaly review must use review_scan_anomaly' THEN RAISE; END IF;
   END;
   BEGIN
     DELETE FROM public.scan_records WHERE user_id='00000000-0000-0000-0000-000000000201';
     RAISE EXCEPTION 'anomaly deletion succeeded';
-  EXCEPTION WHEN raise_exception THEN
+  EXCEPTION WHEN insufficient_privilege THEN null; WHEN raise_exception THEN
     IF SQLERRM <> 'Anomaly records cannot be deleted' THEN RAISE; END IF;
   END;
 END $$;

@@ -11,6 +11,9 @@ INSERT INTO public.events(id,nama_event,tipe_event,tanggal_tugas,is_draft,is_mis
 INSERT INTO public.event_latihan(id,event_id,tanggal) VALUES
 ('00000000-0000-0000-0000-000000000095','00000000-0000-0000-0000-000000000093','2026-11-01'),
 ('00000000-0000-0000-0000-000000000096','00000000-0000-0000-0000-000000000094','2026-11-01');
+UPDATE public.users SET status='Active' WHERE nickname in ('latihanstaff','latihanmember');
+UPDATE public.event_latihan SET tanggal=(now() at time zone 'Asia/Jakarta')::date,jam=to_char(now() at time zone 'Asia/Jakarta','HH24:MI') WHERE id='00000000-0000-0000-0000-000000000096';
+UPDATE public.events SET tanggal_tugas=current_date+1 WHERE id='00000000-0000-0000-0000-000000000094';
 DO $$
 DECLARE result jsonb; count_scans int; count_attendance int;
 BEGIN

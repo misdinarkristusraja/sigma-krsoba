@@ -60,6 +60,8 @@ BEGIN
   END IF;
   IF public.send_schedule_reminders(v_date) <> 2 THEN RAISE EXCEPTION 'duty reminders missing'; END IF;
 
+  IF public.record_latihan_scan(v_first,v_first_session,v_pic,'QR latihan sintetis')->>'error' IS DISTINCT FROM 'SESSION_CLOSED' THEN RAISE EXCEPTION 'future QR accepted'; END IF;
+  EXECUTE replace(pg_get_functiondef('public.record_latihan_scan(uuid,uuid,uuid,text)'::regprocedure),'now()',format('timestamptz %L',(v_date-9)::text||' 18:00+07'));
   v_result := public.record_latihan_scan(v_first,v_first_session,v_pic,'QR latihan sintetis');
   IF v_result->>'sessions_saved' IS DISTINCT FROM '2' THEN RAISE EXCEPTION 'shared QR did not credit both assigned sessions %',v_result; END IF;
   IF public.record_latihan_scan(v_second,v_second_session,v_pic,'QR latihan sintetis')->>'error' IS DISTINCT FROM 'ALREADY_RECORDED' THEN
@@ -73,9 +75,14 @@ BEGIN
   v_result := public.calculate_event_rekap(v_first,v_missing,v_first_time);
   IF v_result->>'final' IS DISTINCT FROM 'false' OR v_result->>'kondisi' IS NOT NULL THEN RAISE EXCEPTION 'early K6 %',v_result; END IF;
   v_result := public.calculate_event_rekap(v_first,v_missing,v_second_time);
+  IF v_result->>'kondisi' IS NOT NULL THEN RAISE EXCEPTION 'unconfirmed K6'; END IF;
+  INSERT INTO public.scan_records(event_id,user_id,scanner_user_id,scan_type,timestamp,duty_assignment,duty_slot)
+  SELECT v_first,v_pic,v_admin,'tugas',((v_date + time '17:00') AT TIME ZONE 'Asia/Jakarta'),id,1 FROM public.assignments WHERE event_id=v_first and user_id=v_pic;
+  EXECUTE replace(pg_get_functiondef('public.confirm_duty(uuid,text,text)'::regprocedure),'now()',format('timestamptz %L',v_second_time));
+  PERFORM set_config('request.jwt.claims',json_build_object('sub',v_pic,'role','authenticated')::text,true);
+  PERFORM public.confirm_duty((select id from public.assignments where event_id=v_first and user_id=v_missing),'absent','PIC QA');
+  v_result := public.calculate_event_rekap(v_first,v_missing,v_second_time);
   IF v_result->>'kondisi' IS DISTINCT FROM 'K6' THEN RAISE EXCEPTION 'missing K6 %',v_result; END IF;
-  INSERT INTO public.scan_records(event_id,user_id,scanner_user_id,scan_type,timestamp)
-  VALUES(v_first,v_pic,v_admin,'tugas',((v_date + time '17:00') AT TIME ZONE 'Asia/Jakarta'));
   v_result := public.calculate_event_rekap(v_first,v_pic,v_second_time);
   IF v_result->>'hadir_tugas' IS DISTINCT FROM 'true' OR v_result->>'hadir_latihan' IS DISTINCT FROM 'true' OR v_result->>'kondisi' IS DISTINCT FROM 'K2a' THEN
     RAISE EXCEPTION 'full attendance not reconciled %',v_result;

@@ -8,6 +8,9 @@ import {
   RefreshCw, Download, ChevronUp, ChevronDown, X,
   TrendingUp, AlertTriangle, Star, CheckCircle, Minus,
 } from 'lucide-react';
+import { fetchAllPages } from '../lib/pagination';
+import { jakartaDate } from '../lib/jakartaDate';
+import { recapStart } from '../lib/servicePeriod';
 import toast from 'react-hot-toast';
 import {
   RadarChart, Radar, PolarGrid, PolarAngleAxis,
@@ -23,7 +26,7 @@ import {
 // E: Kontribusi swap  = pernah jadi pengganti → +5
 function hitungSkorKualitas(m: MemberAnalysis): number {
   const effectiveJadwal = Math.max(1, m.jadwalCount - m.excusedCount);
-  const A = Math.min(40, Math.round((m.hadirTugas  / effectiveJadwal) * 40));
+  const A = Math.min(40, Math.round((m.hadirTerjadwal / effectiveJadwal) * 40));
   const B = Math.min(20, Math.round((m.hadirLatihan / Math.max(1, m.jadwalCount)) * 20));
   const avgPoin = m.mingguCount > 0 ? m.totalPoin / m.mingguCount : 0;
   const C = Math.round(Math.max(0, Math.min(25, ((avgPoin + 1) / 6) * 25)));
@@ -49,6 +52,7 @@ interface MemberAnalysis {
   jadwalCount:     number;  // minggu dijadwalkan (semua kondisi bertugas)
   excusedCount:    number;  // minggu K5 (absen dimaafkan — dikecualikan dari denominator)
   hadirTugas:      number;
+  hadirTerjadwal: number;
   hadirLatihan:    number;
   walkInCount:     number;
   swapRequest:     number;
@@ -114,15 +118,9 @@ export default function AnalisisPage() {
     setLoading(true);
     setLoaded(false);
 
-    const now = new Date();
-    let dateFrom = '';
-    if (rangeMonths > 0) {
-      const d = new Date(now);
-      d.setMonth(d.getMonth() - rangeMonths);
-      dateFrom = d.toISOString().split('T')[0];
-    }
-    const todayStr = now.toISOString().split('T')[0];
-
+    const todayStr = jakartaDate(new Date());
+    const dateFrom = recapStart(rangeMonths,todayStr);
+    setMembers([]);
     const [
       { data: users },
       rekapResult,
@@ -135,17 +133,14 @@ export default function AnalisisPage() {
       supabase.from('users')
         .select('id, nickname, nama_panggilan, lingkungan, pendidikan')
         .eq('status', 'Active')
-        .in('role', ['Misdinar_Aktif', 'Misdinar_Retired'])
+        .in('role', ['Misdinar_Aktif','Pengurus','Misdinar_Retired'])
         .order('nama_panggilan'),
 
-      supabase.from('rekap_poin_acara')
-        .select('user_id, poin, kondisi, week_start, events!inner(tanggal_tugas)')
-        .lte('events.tanggal_tugas', todayStr)
-        .then(({ data, error }: any) => {
-          if (error) return { data: [] };
-          if (!dateFrom) return { data: data || [] };
-          return { data: (data || []).filter((r: any) => r.events?.tanggal_tugas >= dateFrom) };
-        }),
+      fetchAllPages<any>((a,b)=>supabase.from('rekap_poin_acara')
+        .select('user_id,poin,kondisi,week_start,service_date,is_dijadwalkan,is_hadir_tugas,is_hadir_latihan,is_walk_in,events!inner(tanggal_tugas,is_draft)')
+        .eq('events.is_draft',false).order('event_id').order('user_id').range(a,b))
+        .then(rows=>rows.filter(r=> (r.service_date || r.events.tanggal_tugas)>=dateFrom && (r.service_date || r.events.tanggal_tugas)<=todayStr))
+        .catch(()=>null),
 
       supabase.from('streaks')
         .select('user_id, current_streak, longest_streak'),
@@ -167,9 +162,10 @@ export default function AnalisisPage() {
 
       // poin_bonus: untuk total poin akurat (sama seperti LeaderboardPage)
       supabase.from('poin_bonus')
-        .select('user_id, poin'),
+        .select('user_id, poin').gte('tanggal',dateFrom).lte('tanggal',todayStr),
     ]);
 
+    if (!rekapResult) { toast.error('Data rekap belum lengkap.'); setLoading(false); return; }
     if (!users?.length) { setLoading(false); return; }
 
     let savedOverrides: Record<string, { label?: string; catatan?: string }> = {};
@@ -204,6 +200,7 @@ export default function AnalisisPage() {
       totalPoin:  number;
       mingguCount: number;
       kondisi:    Record<string, number>;
+      terjadwal: number;
       hadir:      number;  // hadir tugas (K1/K2a/K2b/K3a/K3b/K3c)
       latihan:    number;  // hadir latihan (K1/K2a/K2b/K4a/K4c)
       walkin:     number;  // K1/K3b
@@ -212,10 +209,10 @@ export default function AnalisisPage() {
     };
     const rekapMap: Record<string, RekapAgg> = {};
     (users as any[]).forEach(u => {
-      rekapMap[u.id] = { totalPoin: 0, mingguCount: 0, kondisi: {}, hadir: 0, latihan: 0, walkin: 0, jadwal: 0, excused: 0 };
+      rekapMap[u.id] = { totalPoin: 0, mingguCount: 0, kondisi: {}, terjadwal:0, hadir: 0, latihan: 0, walkin: 0, jadwal: 0, excused: 0 };
     });
     const userWeeks: Record<string, Set<string>> = {};
-    (rekapResult.data || []).forEach((r: any) => {
+    rekapResult.forEach((r: any) => {
       const m = rekapMap[r.user_id];
       if (!m) return;
       m.totalPoin   += r.poin || 0;
@@ -224,14 +221,13 @@ export default function AnalisisPage() {
       m.mingguCount = userWeeks[r.user_id].size;
       if (r.kondisi) m.kondisi[r.kondisi] = (m.kondisi[r.kondisi] || 0) + 1;
       // Hadir tugas
-      if (['K1','K2a','K2b','K3a','K3b','K3c'].includes(r.kondisi)) m.hadir++;
-      // Hadir latihan
-      if (['K1','K2a','K2b','K4a','K4c'].includes(r.kondisi)) m.latihan++;
-      // Walk-in
-      if (['K1','K3b'].includes(r.kondisi)) m.walkin++;
-      // Dijadwalkan (had an assignment that week — includes pengganti K2b/K3c)
-      if (['K2a','K2b','K3a','K3c','K4c','K5','K6'].includes(r.kondisi)) m.jadwal++;
-      // Excused (K5: absen dimaafkan — tidak dikurangi dari attendance score)
+      if (r.is_hadir_tugas) m.hadir++;
+      if (r.is_hadir_latihan) m.latihan++;
+      if (r.is_hadir_tugas && r.is_walk_in) m.walkin++;
+      if (r.is_dijadwalkan) {
+        m.jadwal++;
+        if(r.is_hadir_tugas && r.kondisi!=='K5') m.terjadwal++;
+      }
       if (r.kondisi === 'K5') m.excused++;
     });
 
@@ -248,6 +244,7 @@ export default function AnalisisPage() {
         jadwalCount:    rm.jadwal,
         excusedCount:   rm.excused,
         hadirTugas:     rm.hadir,
+        hadirTerjadwal: rm.terjadwal,
         hadirLatihan:   rm.latihan,
         walkInCount:    rm.walkin,
         swapRequest:    swapReqMap[u.id]  || 0,
@@ -457,8 +454,8 @@ export default function AnalisisPage() {
                 {pgAnalisis.paged.map((m, i) => {
                   const grade      = gradeFromSkor(m.skorKualitas);
                   const finalLabel = m.labelOverride || grade.label;
-                  const effectiveJadwal = Math.max(1, m.jadwalCount - m.excusedCount);
-                  const pctHadir = effectiveJadwal > 0 ? Math.round(m.hadirTugas / effectiveJadwal * 100) : 0;
+                  const effectiveJadwal = Math.max(0, m.jadwalCount - m.excusedCount);
+                  const pctHadir = effectiveJadwal > 0 ? Math.round(m.hadirTerjadwal / effectiveJadwal * 100) : 0;
                   const globalRank = (pgAnalisis.page - 1) * pgAnalisis.pageSize + i + 1;
                   const k5 = m.kondisiDist['K5'] || 0;
                   const k6 = m.kondisiDist['K6'] || 0;
@@ -495,7 +492,7 @@ export default function AnalisisPage() {
                         <span className={`font-semibold ${pctHadir >= 80 ? 'text-green-600' : pctHadir >= 50 ? 'text-yellow-600' : 'text-red-600'}`}>
                           {m.hadirTugas}×
                         </span>
-                        {m.jadwalCount > 0 && <span className="text-gray-400 ml-1">({pctHadir}%)</span>}
+                        {effectiveJadwal > 0 ? <span className="text-gray-400 ml-1">({pctHadir}%)</span> : ' —'}
                       </td>
                       <td className="text-gray-600">{m.hadirLatihan}×</td>
                       <td className={`font-bold ${m.totalPoin > 0 ? 'text-green-600' : m.totalPoin < 0 ? 'text-red-600' : 'text-gray-400'}`}>
@@ -647,7 +644,7 @@ export default function AnalisisPage() {
                   <RadarChart data={[
                     { dim: 'Hadir Tugas', val: (() => {
                         const ej = Math.max(1, selected.jadwalCount - selected.excusedCount);
-                        return Math.min(100, ej > 0 ? Math.round(selected.hadirTugas / ej * 100) : 0);
+                        return Math.min(100, ej > 0 ? Math.round(selected.hadirTerjadwal / ej * 100) : 0);
                       })() },
                     { dim: 'Hadir Lat.',  val: Math.min(100, selected.mingguCount > 0 ? Math.round(selected.hadirLatihan / selected.mingguCount * 100) : 0) },
                     { dim: 'Poin Rata²', val: Math.min(100, Math.max(0, Math.round(((selected.mingguCount > 0 ? selected.totalPoin / selected.mingguCount : 0) + 1) / 6 * 100))) },

@@ -1,3 +1,4 @@
+import DutyRoster from './DutyRoster';
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { supabase as client } from '../lib/supabase';
@@ -167,6 +168,7 @@ export default function MajorMassPicPage() {
   const event = work?.events.find(item => item.id === selected);
   return <div className="space-y-4">
     <h1 className="page-title">Dashboard PIC Misa Besar</h1>
+    {!!work?.events.length && <DutyRoster revision={0}/> }
     {error && <p role="alert">{error} <button className="btn-secondary" onClick={() => void load()}>Muat ulang</button></p>}
     {!work && !error && <p>Memuat jadwal…</p>}
     {work && !work.events.length && <p>Belum ada perayaan yang dapat Anda kelola.</p>}

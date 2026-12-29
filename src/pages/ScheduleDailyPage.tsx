@@ -361,7 +361,7 @@ export function ScheduleDailyPage() {
     if (!confirm(`⚠️ HAPUS SEMUA ${events.length} event Misa Harian ${MONTHS[month-1]} ${year}?\nTermasuk semua petugas & PIC. Tidak bisa dibatalkan!`)) return;
     const ids = events.map((e: any) => e.id);
     await supabase.from('assignments').delete().in('event_id', ids);
-    await supabase.from('event_pics').delete().in('event_id', ids);
+
     const { error } = await supabase.from('events').delete().in('id', ids);
     if (error) { toast.error('Gagal hapus: ' + error.message); return; }
     toast.success(`${ids.length} event dihapus`);

@@ -45,6 +45,7 @@ export default function ScanRecordsPage() {
         .order('timestamp', { ascending: false }).order('id')
         .range(offset,offset+499);
       if (filter.anomaly === 'pending') q=q.eq('is_anomaly',true).is('anomaly_review_status',null);
+      if (['approved','rejected'].includes(filter.anomaly)) q=q.eq('anomaly_review_status',filter.anomaly);
       if (filter.scan_type) q = q.eq('scan_type', filter.scan_type);
       if (filter.anomaly === 'yes') q = q.eq('is_anomaly', true);
       if (filter.anomaly === 'no')  q = q.eq('is_anomaly', false);
@@ -75,13 +76,13 @@ export default function ScanRecordsPage() {
     !search || [
       r.user?.nickname, r.user?.nama_panggilan, r.user?.lingkungan,
       r.user?.wilayah, r.scanner?.nickname, r.event?.perayaan, r.event?.nama_event, r.input_method, r.event?.tipe_event, r.duty_slot && "misa "+r.duty_slot
-    ].some(v => v?.toLowerCase().includes(search.toLowerCase()))
+    ].some(v => String(v ?? '').toLowerCase().includes(search.toLowerCase()))
   );
 
   const total = filtered.length;
   function handleExport() {
     const headers = [
-      { key:'method',label:'Metode' }, { key:'slot',label:'Misa' }, { key:'decision',label:'Pemeriksaan' },
+      { key:'id',label:'ID' }, { key:'method',label:'Metode' }, { key:'slot',label:'Misa' }, { key:'decision',label:'Pemeriksaan' },
       { key: 'timestamp',   label: 'Waktu' },
       { key: 'user_nick',   label: 'Anggota' },
       { key: 'user_name',   label: 'Nama Panggilan' },
@@ -94,7 +95,7 @@ export default function ScanRecordsPage() {
       { key: 'qr_version',  label: 'QR Version' },
     ];
     const rows = filtered.map(r => ({
-      method: r.input_method || 'Lama / kegiatan',
+      id: r.id, method: r.input_method || 'Lama / kegiatan',
       slot: r.duty_slot || '',
       decision: r.anomaly_review_status || (r.is_anomaly ? 'pending' : 'normal'),
       timestamp:  formatWIB(r.timestamp),
@@ -131,11 +132,11 @@ export default function ScanRecordsPage() {
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div>
           <h1 className="page-title">Riwayat Scan</h1>
-          <p className="page-subtitle">{total.toLocaleString('id')} total record{anomalyCount > 0 && ` · ${anomalyCount} anomali di halaman ini`}</p>
+          <p className="page-subtitle">{total.toLocaleString('id')} total record{anomalyCount > 0 && ` · ${anomalyCount} anomali menunggu pemeriksaan`}</p>
         </div>
         <div className="flex gap-2">
           <button onClick={loadRecords} className="btn-ghost p-2" title="Refresh"><RefreshCw size={16} /></button>
-          <button onClick={handleExport} className="btn-outline gap-2"><Download size={16} /> Export CSV</button>
+          <button disabled={loading || !total} onClick={handleExport} className="btn-outline gap-2"><Download size={16} /> Export CSV</button>
         </div>
       </div>
 
@@ -172,6 +173,7 @@ export default function ScanRecordsPage() {
           <option value="">Semua</option>
           <option value="pending">Perlu diperiksa</option><option value="yes">Semua anomali</option>
           <option value="no">Normal saja</option>
+          <option value="approved">Disetujui</option><option value="rejected">Ditolak</option>
         </select>
         {(filter.date || filter.scan_type || filter.anomaly) && (
           <button onClick={() => { setFilter({ scan_type: '', anomaly: '', date: '' }); setPage(0); }}
