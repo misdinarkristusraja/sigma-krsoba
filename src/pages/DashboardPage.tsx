@@ -136,8 +136,11 @@ export default function DashboardPage() {
   async function loadPengurusStats() {
     setLoadingPStats(true);
     const today      = new Date();
-    const monthStart = `${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,'0')}-01`;
-    const todayStr   = jakartaDate(today);
+    const todayStr = jakartaDate(today);
+    const monthStart = todayStr.slice(0, 7) + '-01';
+    const nextMonth = new Date(monthStart + 'T00:00:00Z');
+    nextMonth.setUTCMonth(nextMonth.getUTCMonth() + 1);
+    const end = nextMonth.toISOString().slice(0, 10);
 
     const [
       { count: totalAktif },
@@ -150,16 +153,16 @@ export default function DashboardPage() {
         .eq('status','Active').in('role',['Misdinar_Aktif','Misdinar_Retired']),
       supabase.from('users').select('*', { count:'exact', head:true }).eq('status','Pending'),
       supabase.from('scan_records').select('*', { count:'exact', head:true })
-        .gte('timestamp', monthStart + 'T00:00:00'),
-      supabase.from('assignments').select('*', { count:'exact', head:true })
-        .gte('created_at', monthStart + 'T00:00:00'),
+        .gte('timestamp', monthStart + 'T00:00:00+07:00'),
+      supabase.from('assignments').select('id, events!inner(tanggal_tugas,is_draft)', { count:'exact', head:true })
+        .eq('events.is_draft', false).gte('events.tanggal_tugas', monthStart).lt('events.tanggal_tugas', end),
       supabase.from('swap_requests').select('*', { count:'exact', head:true })
-        .gte('created_at', monthStart + 'T00:00:00'),
+        .gte('created_at', monthStart + 'T00:00:00+07:00'),
     ]);
 
     const { count: absenCount } = await supabase.from('rekap_poin_acara')
       .select('event_id, events!inner(tanggal_tugas)', { count: 'exact', head: true })
-      .eq('kondisi', 'K6').gte('events.tanggal_tugas', monthStart).lte('events.tanggal_tugas', todayStr);
+      .eq('kondisi', 'K6').gte('service_date', monthStart).lte('service_date', todayStr);
 
     setPengurusStats({
       totalAktif:     totalAktif     || 0,

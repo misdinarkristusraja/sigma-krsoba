@@ -6,6 +6,7 @@ import { getWeekends } from '@/lib/utils';
 import { fetchGcatholicMonth } from '@/lib/gcatholicUtils';
 import { allocateDuties, isJunior, loadDutyRotation } from '@/lib/dutyRotation';
 import { massSlots, todayStr } from '@/lib/swapUtils';
+import { periodStart } from '@/lib/servicePeriod';
 import toast from 'react-hot-toast';
 
 const PETUGAS_PER_SLOT = 8;
@@ -131,6 +132,7 @@ export function useAutoAssign(year: number, month: number, onDone: () => void) {
       if (error) throw error;
       const byMember = new Map<string, string[]>();
       for (const { user_id, date } of bookings) {
+        if (date < periodStart(monthPrefix + '-01')) continue;
         const dates = byMember.get(user_id) || [];
         dates.push(date);
         byMember.set(user_id, dates);

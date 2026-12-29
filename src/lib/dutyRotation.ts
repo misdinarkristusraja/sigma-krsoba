@@ -1,3 +1,4 @@
+import { periodStart } from './servicePeriod';
 import { fetchAllPages } from './pagination';
 import { jakartaDate } from './jakartaDate';
 import { massSlots, type ParsedSlotSchedule } from './swapUtils';
@@ -46,6 +47,7 @@ function dayNumber(date: string): number {
 export function dutyPriority(member: Candidate, history: number[], slot: ParsedSlotSchedule, rules: RotationRules) {
   if (isJunior(member.created_at, slot.tanggal) && !rules.juniorTimes.includes(slot.jam.replace('.', ':'))) return null;
   const day = dayNumber(slot.tanggal);
+  history = history.filter(value => value >= dayNumber(periodStart(slot.tanggal)));
   if (history.some(booking => Math.abs(booking - day) < Math.max(1, rules.gapDays))) return null;
   const nearby = history.filter(booking => Math.abs(booking - day) < WINDOW_DAYS);
   const sorted = [...nearby, day].sort((a, b) => a - b);
@@ -102,11 +104,12 @@ export async function loadDutyRotation(db: any) {
       .eq('is_suspended', false).in('role', DUTY_PARTICIPANT_ROLES).order('id').range(from, to)),
     fetchAllPages<{ user_id: string; slot_number: number; events: Parameters<typeof massSlots>[0] }>((from, to) =>
       db.from('assignments')
-        .select('id, user_id, slot_number, events!inner(tanggal_tugas, tipe_event, draft_note, jumlah_misa)')
+        .select('id, user_id, slot_number, events!inner(tanggal_tugas, tipe_event, draft_note, jumlah_misa, is_draft)')
         .order('id').range(from, to)),
   ]);
   if (settings.error) throw settings.error;
   const bookings: DutyBooking[] = rows.flatMap(row => {
+    if ((row.events as { is_draft?: boolean }).is_draft) return [];
     const slot = massSlots(row.events).find(entry => entry.slot === row.slot_number);
     return slot?.tanggal ? [{ user_id: row.user_id, date: slot.tanggal }] : [];
   });

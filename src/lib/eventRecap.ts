@@ -5,7 +5,7 @@ export function toEventRecapRow(row: any): any {
     ...row,
     week_end: getWeekEndFromStart(row.week_start),
     event_name: row.events?.perayaan || row.events?.nama_event || 'Acara',
-    event_date: row.events?.tanggal_tugas || null,
+    event_date: row.service_date || row.events?.tanggal_tugas || null,
   };
 }
 

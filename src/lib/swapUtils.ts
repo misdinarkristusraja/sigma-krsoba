@@ -120,6 +120,9 @@ export function massSlots(event: {
     ? event.slot_schedule
     : parseSlotScheduleUniversal(event.draft_note, date);
   if (explicit.length) return explicit;
+  if (event.tipe_event === 'Mingguan' && event.jumlah_misa === 1) {
+    return [{ slot: 1, tanggal: date, jam: '' }];
+  }
   const weekend = hasWeekendTemplate(event.tipe_event);
   return Array.from({ length: event.jumlah_misa || (weekend ? 4 : 1) }, (_, index) => {
     const slot = index + 1;

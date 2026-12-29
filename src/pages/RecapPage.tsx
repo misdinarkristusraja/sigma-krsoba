@@ -1,9 +1,11 @@
+import { recapStart } from '../lib/servicePeriod';
+import { jakartaDate } from '../lib/jakartaDate';
 import React, { useState, useEffect, useCallback } from 'react';
 import { supabase as supabaseTyped } from '../lib/supabase';
 const supabase = supabaseTyped as any;
 import { generateICS, downloadICS } from '../lib/calendarExport';
 import { useAuth } from '../contexts/AuthContext';
-import { formatDate, downloadCSV, toLocalISO } from '../lib/utils';
+import { formatDate, downloadCSV } from '../lib/utils';
 import { DUTY_PARTICIPANT_ROLES } from '../lib/dutyRotation';
 import { toEventRecapRow } from '../lib/eventRecap';
 import { BarChart2, Download, TrendingUp, Calendar, RefreshCw, Info, Search, CheckCircle2 } from 'lucide-react';
@@ -29,13 +31,6 @@ const KONDISI_INFO: Record<string, { label: string; short: string; color: string
   K5:  { label: 'Hadir Latihan', short: 'Hadir Latihan', color: 'bg-teal-100 text-teal-900', bar: '#14b8a6' },
 };
 const MONTH_NAMES = ['','Jan','Feb','Mar','Apr','Mei','Jun','Jul','Agu','Sep','Okt','Nov','Des'];
-
-function dateCutoff(months: any) {
-  if (!months) return null;
-  const d = new Date();
-  d.setMonth(d.getMonth() - months);
-  return toLocalISO(d);
-}
 
 function buildRawRekap({ assignments, scans, swaps, dateFrom, dateTo }: any) {
   const replacedIds = new Set(
@@ -80,8 +75,9 @@ export default function RecapPage() {
   const [loading,  setLoading]= useState(true);
 
   const [selUser,   setSelUser]  = useState<any>(null);
-  const [dateFrom,  setDateFrom] = useState(dateCutoff(3));
-  const [dateTo,    setDateTo]   = useState(toLocalISO(new Date()));
+  const [dateFrom,  setDateFrom] = useState(recapStart(3));
+  const [preset, setPreset] = useState<number | null | undefined>(3);
+  const [dateTo,    setDateTo]   = useState(jakartaDate(new Date()));
   const [searchName,setSearch]   = useState('');
 
   const [rekapMinggu, setRekap]   = useState<any[]>([]);
@@ -140,14 +136,14 @@ export default function RecapPage() {
         .select('id, event_id, events(tanggal_tugas, tanggal_latihan, tipe_event, is_draft)')
         .eq('user_id', uid),
       supabase.from('scan_records')
-        .select('scan_type, timestamp, is_walk_in, event_id, events(tanggal_tugas)')
+        .select('scan_type, timestamp, is_walk_in, event_id, is_anomaly, anomaly_review_status, events(tanggal_tugas,tipe_event,is_draft)')
         .eq('user_id', uid)
         .order('timestamp', { ascending: false }),
       supabase.from('swap_requests')
         .select('assignment_id, status, created_at')
         .eq('requester_id', uid),
       supabase.from('users').select('role').eq('id', uid).single(),
-      supabase.from('rekap_poin_acara').select('*, events(nama_event, perayaan, tanggal_tugas)').eq('user_id', uid).order('week_start', { ascending: false }),
+      supabase.from('rekap_poin_acara').select('*, service_date, events!inner(nama_event, perayaan, tanggal_tugas, is_draft)').eq('user_id', uid).order('week_start', { ascending: false }),
     ]);
     if (recapError) {
       import('react-hot-toast').then(({default:t}) => t.error('Gagal memuat rekap acara: ' + recapError.message));
@@ -168,7 +164,7 @@ export default function RecapPage() {
       }));
 
     const rekap = isStaff ? [] : (eventRows || []).map(toEventRecapRow)
-      .filter((r: any) => r.event_date && (!dateFrom || r.event_date >= dateFrom) && (!dateTo || r.event_date <= dateTo));
+      .filter((r: any) => !r.events?.is_draft && r.event_date && (!dateFrom || r.event_date >= dateFrom) && (!dateTo || r.event_date <= dateTo));
     const harian = buildRekapHarian(scans || [], dateFrom, dateTo);
 
     const rawHistory = buildRawRekap({
@@ -223,7 +219,7 @@ export default function RecapPage() {
     let allRows: any[];
     try {
       allRows = await fetchAll('rekap_poin_acara', (t: any) => supabase.from(t)
-        .select('*, events(nama_event, perayaan, tanggal_tugas)').order('event_id').order('user_id'));
+        .select('*, service_date, events!inner(nama_event, perayaan, tanggal_tugas, is_draft)').order('event_id').order('user_id'));
     } catch (error: any) {
       import('react-hot-toast').then(({default:t}) => t.error('Gagal memuat rekap acara: ' + error.message));
       setAllLoad(false);
@@ -232,9 +228,9 @@ export default function RecapPage() {
 
     const result = members.map((m: any) => {
       const rows = allRows.filter((r: any) => r.user_id === m.id).map(toEventRecapRow)
-        .filter((r: any) => r.event_date && (!dateFrom || r.event_date >= dateFrom) && (!dateTo || r.event_date <= dateTo));
+        .filter((r: any) => !r.events?.is_draft && r.event_date && (!dateFrom || r.event_date >= dateFrom) && (!dateTo || r.event_date <= dateTo));
       const k6    = rows.filter((r: any) => r.kondisi === 'K6').length;
-      const hadir = rows.filter((r: any) => r.is_hadir_tugas || r.is_hadir_latihan).length;
+      const hadir = rows.filter((r: any) => r.is_hadir_tugas).length;
       const kCounts: Record<string,any> = {};
       ['K1','K2a','K2b','K3a','K3b','K3c','K4a','K4c','K6'].forEach((k: any) => { kCounts[k] = rows.filter((r: any)=>r.kondisi===k).length; });
       return { ...m, rows, k6, hadir, minggu: rows.length, kCounts };
@@ -255,9 +251,9 @@ export default function RecapPage() {
 
   function buildRekapHarian(scans: any[], from: any, to: any) {
     const months: Record<string, { tahun: number; bulan: number; count: number }> = {};
-    scans.filter((s: any) => (s.scan_type === 'tugas' || s.scan_type === 'walkin_tugas') && s.event_id)
+    scans.filter((s: any) => (s.scan_type === 'tugas' || s.scan_type === 'walkin_tugas') && s.events?.tipe_event === 'Misa_Harian' && !s.events.is_draft && (!s.is_anomaly || s.anomaly_review_status === 'approved'))
       .forEach((s: any) => {
-        const ds = s.timestamp?.split('T')[0];
+        const ds = s.events.tanggal_tugas;
         if (!ds || (from && ds < from) || (to && ds > to)) return;
         const [y, m] = ds.split('-').map(Number);
         const key = `${y}-${m}`;
@@ -267,15 +263,15 @@ export default function RecapPage() {
     return Object.values(months).sort((a: any,b: any) => b.tahun-a.tahun || b.bulan-a.bulan);
   }
 
-  const hadirCount = rekapMinggu.filter((r: any) => r.is_hadir_tugas || r.is_hadir_latihan).length;
+  const hadirCount = rekapMinggu.filter((r: any) => r.is_hadir_tugas).length;
   const k6Count    = rekapMinggu.filter((r: any) => r.kondisi === 'K6').length;
   const kondisiCnt = Object.fromEntries(
     ['K1','K2a','K2b','K3a','K3b','K3c','K4a','K4c','K6'].map(k => [k, rekapMinggu.filter((r: any)=>r.kondisi===k).length])
   );
 
   const attendanceRate = rawRekap && rawRekap.jadwal > 0
-    ? Math.round((rawRekap.tugas / rawRekap.jadwal) * 100)
-    : 100;
+    ? Math.round((rekapMinggu.filter(r => r.is_dijadwalkan && r.is_hadir_tugas).length / rawRekap.jadwal) * 100)
+    : null;
 
   const filteredAll = allRekap
     .filter((m: any) => !searchName ||
@@ -288,6 +284,11 @@ export default function RecapPage() {
   const pgAllRekap   = usePagination(filteredAll, 10);
 
   function handleExport() {
+    if (tab === 'all') {
+      const columns = ['id', 'nama_panggilan', 'lingkungan', 'minggu', 'hadir', 'k6'];
+      downloadCSV(filteredAll, columns.map(key => ({ key, label: key === 'minggu' ? 'jumlah_acara' : key })), 'rekap-semua-' + dateFrom + '-' + dateTo + '.csv');
+      return;
+    }
     downloadCSV(
       rekapMinggu.map(r => ({
         minggu_mulai: r.week_start, minggu_selesai: r.week_end,
@@ -304,8 +305,9 @@ export default function RecapPage() {
   }
 
   function setPeriod(months: any) {
-    setDateFrom(months ? dateCutoff(months) : '2020-01-01');
-    setDateTo(toLocalISO(new Date()));
+    setPreset(months);
+    setDateFrom(recapStart(months));
+    setDateTo(jakartaDate(new Date()));
   }
 
   return (
@@ -320,7 +322,7 @@ export default function RecapPage() {
           </p>
         </div>
         <div className="flex gap-2">
-          <button onClick={loadPersonal} className="btn-ghost p-2"><RefreshCw size={16}/></button>
+          <button onClick={tab === 'all' ? loadAll : loadPersonal} className="btn-ghost p-2"><RefreshCw size={16}/></button>
           <button onClick={handleExport} className="btn-outline gap-2 transition-all hover:scale-105 active:scale-95"><Download size={16}/> CSV</button>
           <button onClick={exportToCalendar} className="btn-outline gap-2 text-sm transition-all hover:scale-105 active:scale-95">
             <Calendar size={15}/> Google Cal
@@ -349,12 +351,12 @@ export default function RecapPage() {
             {label:'3 Bln',  months:3},
             {label:'6 Bln',  months:6},
             {label:'1 Tahun',months:12},
-            {label:'Semua',  months:null},
+            {label:'Periode aktif',  months:null},
           ].map(p=>(
             <button key={p.label}
               onClick={()=>setPeriod(p.months)}
               className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-all ${
-                dateFrom === (p.months ? dateCutoff(p.months) : '2020-01-01')
+                preset === p.months
                   ? 'bg-brand-800 text-white'
                   : 'bg-gray-100 text-gray-500 hover:bg-gray-200'
               }`}>
@@ -364,9 +366,9 @@ export default function RecapPage() {
         </div>
         <div className="flex items-center gap-1.5 text-xs text-gray-500">
           <span>Dari</span>
-          <input type="date" className="input input-sm text-xs w-32" value={dateFrom || ''} onChange={e=>setDateFrom(e.target.value)}/>
+          <input type="date" className="input input-sm text-xs w-32" value={dateFrom || ''} onChange={e=>{setPreset(undefined);setDateFrom(e.target.value);}}/>
           <span>–</span>
-          <input type="date" className="input input-sm text-xs w-32" value={dateTo || ''} onChange={e=>setDateTo(e.target.value)}/>
+          <input type="date" className="input input-sm text-xs w-32" value={dateTo || ''} onChange={e=>{setPreset(undefined);setDateTo(e.target.value);}}/>
         </div>
         {tab === 'personal' && isPengurus && (
           <select className="input w-auto text-sm" value={selUser || ''} onChange={e=>setSelUser(e.target.value||null)}>
@@ -393,7 +395,7 @@ export default function RecapPage() {
               {/* Summary cards without points */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 {[
-                  { label:'Tingkat Kehadiran', val: `${attendanceRate}%`, color:'text-emerald-700', bg:'bg-emerald-50' },
+                  { label:'Tingkat Kehadiran', val: attendanceRate == null ? '—' : `${attendanceRate}%`, color:'text-emerald-700', bg:'bg-emerald-50' },
                   { label:'Total Hadir',        val: hadirCount,            color:'text-blue-700',    bg:'bg-blue-50' },
                   { label:'Absen (K6)',        val: k6Count,               color:'text-red-700',     bg:'bg-red-50' },
                   { label:'Total Pekan',       val: rekapMinggu.length,    color:'text-gray-700',    bg:'bg-gray-50' },

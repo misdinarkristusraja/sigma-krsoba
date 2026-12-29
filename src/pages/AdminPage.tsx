@@ -19,6 +19,7 @@
  * ------------------------------------------------------------------
  */
 
+import PeriodImport from './PeriodImport';
 import React, { useState, useEffect, useCallback } from 'react';
 import { supabase as supabaseTyped } from '../lib/supabase';
 const supabase = supabaseTyped as any;
@@ -387,11 +388,6 @@ export default function AdminPage() {
   const [recalcRunning,  setRecalcRunning]  = useState(false);
   const [recalcResult,   setRecalcResult]   = useState<{ processed: number } | null>(null);
 
-  // State untuk Reset Tugas Data
-  const [resetTugasRunning, setResetTugasRunning] = useState(false);
-  const [showResetTugasConfirm, setShowResetTugasConfirm] = useState(false);
-  const [resetTugasInput, setResetTugasInput] = useState('');
-
   // ── Fungsi: Load users (tidak berubah) ──────────────────────────────────
   const loadUsers = useCallback(async () => {
     const { data, error } = await supabase
@@ -691,16 +687,6 @@ export default function AdminPage() {
     a.click();
     URL.revokeObjectURL(url);
     toast.success(`${data.length} anggota diekspor`);
-  }
-
-  async function resetTugasData() {
-    setResetTugasRunning(true);
-    setShowResetTugasConfirm(false);
-    setResetTugasInput('');
-    const { error } = await supabase.rpc('admin_reset_tugas_data');
-    setResetTugasRunning(false);
-    if (error) { toast.error('Gagal reset: ' + error.message); return; }
-    toast.success('Data tugas, scan, dan poin berhasil direset. Data personal tetap utuh.');
   }
 
   async function autoRetireNonRereg() {
@@ -1128,76 +1114,9 @@ export default function AdminPage() {
             </div>
           </div>
 
-          {/* Reset Data Tugas */}
-          <div className="border-t border-gray-100 dark:border-slate-800 pt-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <p className="text-sm font-semibold text-gray-800 dark:text-slate-100">Reset Data Tugas</p>
-                <p className="text-xs text-gray-500 dark:text-slate-400">
-                  Hapus semua data scan, tugas (assignments), jadwal yang sudah digenerate, poin, dan riwayat tukar jadwal.
-                  <span className="text-red-500 dark:text-red-400 font-medium"> Data personal anggota tidak terhapus.</span>
-                </p>
-              </div>
-              <button
-                onClick={() => { setShowResetTugasConfirm(true); setResetTugasInput(''); }}
-                disabled={resetTugasRunning}
-                className="inline-flex items-center gap-2 px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-lg text-sm font-medium transition-colors disabled:opacity-50"
-              >
-                {resetTugasRunning
-                  ? <><Loader2 size={14} className="animate-spin" /> Mereset...</>
-                  : <><RotateCcw size={14} /> Reset Data Tugas</>
-                }
-              </button>
-            </div>
-          </div>
+          <PeriodImport />
         </div>
       </section>
-
-      {/* Modal konfirmasi reset tugas */}
-      {showResetTugasConfirm && (
-        <div className="modal-overlay">
-          <div className="modal-card w-full max-w-md p-6 space-y-4">
-            <div className="flex items-start gap-3">
-              <div className="p-2 bg-red-100 dark:bg-red-950/60 rounded-lg shrink-0 border border-red-200 dark:border-red-800/50"><AlertTriangle className="text-red-600 dark:text-red-400" size={20}/></div>
-              <div>
-                <h3 className="font-bold text-gray-900 dark:text-white">Reset Data Tugas</h3>
-                <p className="text-sm text-gray-600 dark:text-slate-300 mt-1">
-                  Tindakan ini akan menghapus <strong>permanen</strong>:
-                </p>
-                <ul className="text-sm text-gray-600 dark:text-slate-300 mt-2 list-disc pl-4 space-y-0.5">
-                  <li>Semua record scan</li>
-                  <li>Semua assignments (tugas yang sudah digenerate)</li>
-                  <li>Semua rekap &amp; poin</li>
-                  <li>Riwayat tukar jadwal</li>
-                  <li>Absensi latihan</li>
-                </ul>
-                <p className="text-sm text-gray-600 dark:text-slate-300 mt-2">Data events (kalender liturgi) dan data personal anggota <strong>tidak</strong> terhapus.</p>
-              </div>
-            </div>
-            <div>
-              <label className="text-xs font-medium text-gray-700 dark:text-slate-300">
-                Ketik <code className="bg-gray-100 dark:bg-slate-800 px-1.5 py-0.5 rounded font-mono font-bold text-red-700 dark:text-red-400">RESET TUGAS</code> untuk konfirmasi:
-              </label>
-              <input
-                className="input mt-1 w-full font-mono"
-                value={resetTugasInput}
-                onChange={e => setResetTugasInput(e.target.value)}
-                placeholder="RESET TUGAS"
-              />
-            </div>
-            <div className="flex gap-2 justify-end">
-              <button onClick={() => { setShowResetTugasConfirm(false); setResetTugasInput(''); }} className="btn-outline">Batal</button>
-              <button
-                onClick={resetTugasData}
-                disabled={resetTugasInput !== 'RESET TUGAS'}
-                className="inline-flex items-center gap-2 px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-lg text-sm font-medium disabled:opacity-40"
-              >
-                <RotateCcw size={14} /> Ya, Reset Sekarang
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* ── Section: Kelola Akun Anggota ── */}
       {(() => {
