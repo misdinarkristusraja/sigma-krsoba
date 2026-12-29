@@ -80,7 +80,7 @@ export default function ScheduleWeeklyPage() {
   useEffect(() => {
     supabase.from('users')
       .select('id, nickname, nama_panggilan, role, hp_anak, hp_ortu')
-      .in('role', ['Administrator','Pengurus','Pelatih','Pendamping'])
+      .in('role', ['Administrator','Pengurus','Pelatih','Pendamping']).eq('is_suspended',false)
       .eq('status', 'Active')
       .order('nama_panggilan')
       .then(({ data }: { data: any[] | null }) => setPicOptions(data || []));
@@ -283,7 +283,7 @@ export default function ScheduleWeeklyPage() {
   }
 
   // ── Inline PIC editing (PIC tab) ──────────────────────────
-  const staffOptions = picOptions.filter(p => ['Administrator','Pengurus'].includes(p.role));
+  const staffOptions = picOptions;
 
   function startEditPic(ev: any) {
     setEditPicEventId(ev.id);
@@ -548,7 +548,7 @@ export default function ScheduleWeeklyPage() {
                               <div key={p.urutan} className="flex items-center gap-1.5">
                                 <span className="text-[10px] text-gray-400 dark:text-slate-400 w-4 shrink-0">{i+1}.</span>
                                 <select className="input text-xs flex-1"
-                                  value={staffOptions.find((o: any) => o.nama_panggilan === p.nama || o.nickname === p.nama)?.nickname || ''}
+                                  value={staffOptions.find((o: any) => o.id === p.account_id)?.nickname || ''}
                                   onChange={e => updatePicInline(slot, p.urutan, e.target.value)}>
                                   <option value="">— Pilih PIC —</option>
                                   {staffOptions.map((o: any) => (

@@ -224,7 +224,7 @@ export default function AnalisisPage() {
       if (r.is_hadir_tugas) m.hadir++;
       if (r.is_hadir_latihan) m.latihan++;
       if (r.is_hadir_tugas && r.is_walk_in) m.walkin++;
-      if (r.is_dijadwalkan) {
+      if (r.is_dijadwalkan && (r.kondisi || r.is_hadir_tugas)) {
         m.jadwal++;
         if(r.is_hadir_tugas && r.kondisi!=='K5') m.terjadwal++;
       }

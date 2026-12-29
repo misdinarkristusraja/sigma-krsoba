@@ -20,6 +20,7 @@ begin
    raise exception 'reason exposed';
  exception when insufficient_privilege then null; end;
  reset role;
+ perform set_config('request.jwt.claim.sub','',true);
  insert into public.events(nama_event,tipe_event,tanggal_tugas,jumlah_misa,tanpa_latihan)
  values('Test','Misa_Harian','2027-01-05',1,true) returning id into eid;
  for m in 0..5 loop
@@ -27,7 +28,7 @@ begin
    elsif m=2 then update public.misa_harian_availability set status='Bisa' where user_id=u;
    elsif m=3 then update public.misa_harian_availability set transport_confirmed=true,tanggal_tidak_bisa=array['2027-01-05'] where user_id=u;
    elsif m=4 then update public.misa_harian_availability set tanggal_tidak_bisa='{}' where user_id=u;
-    insert into public.duty_leave(starts,ends,category) values('2027-01-05','2027-01-10','Pendidikan');
+    insert into public.duty_leave(user_id,starts,ends,category) values(u,'2027-01-05','2027-01-10','Pendidikan');
    elsif m=5 then delete from public.duty_leave where user_id=u; end if;
    begin
      insert into public.assignments(event_id,user_id,slot_number,position) values(eid,u,1,1);

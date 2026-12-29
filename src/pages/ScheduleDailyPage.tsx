@@ -197,7 +197,7 @@ export function ScheduleDailyPage() {
       .eq('status', 'Active').order('nama_panggilan');
     const { data: optins } = await supabase
       .from('misa_harian_availability')
-      .select('user_id, status, tanggal_tidak_bisa')
+      .select('user_id, status, tanggal_tidak_bisa, transport_confirmed')
       .eq('tahun', nextYear).eq('bulan', nextMonth);
     const optinMap: Record<string,any> = {};
     (optins || []).forEach((o: any) => { optinMap[o.user_id] = o; });
@@ -227,7 +227,7 @@ export function ScheduleDailyPage() {
     if (error) { toast.error(error.message); return; }
     // Update local state
     setOptinList((list: any) => list.map((u: any) =>
-      u.id === userId ? { ...u, optin: { ...u.optin, status } } : u
+      u.id === userId ? { ...u, optin: { ...u.optin, status,transport_confirmed:false } } : u
     ));
     setEditOptinId(null);
     toast.success('Status opt-in diperbarui');
@@ -501,7 +501,7 @@ export function ScheduleDailyPage() {
       const padM = String(month).padStart(2, '0');
       const [optinResult, rotation, picResult] = await Promise.all([
         supabase.from('misa_harian_availability')
-          .select('user_id,status,tanggal_tidak_bisa')
+          .select('user_id,status,tanggal_tidak_bisa,transport_confirmed')
           .eq('tahun',year).eq('bulan',month).eq('status','Bisa').eq('transport_confirmed',true),
         loadDutyRotation(supabase),
         supabase.from('users')
@@ -1478,7 +1478,7 @@ export function ScheduleDailyPage() {
                     {optinStats.belumIsi > 0 && (
                       <div className="flex items-center gap-1">
                         <span className="text-xs text-gray-500">{optinStats.belumIsi} belum isi, set ke:</span>
-                        {['Bisa','Tidak_Bisa'].map(s => (
+                        {['Tidak_Bisa'].map(s => (
                           <button key={s} onClick={() => bulkSetOptin(s)}
                             className="btn-outline btn-sm text-xs">
                             {OPTIN_LABELS[s]?.label}
@@ -1524,7 +1524,7 @@ export function ScheduleDailyPage() {
                             <td>
                               {optin ? (
                                 <span className={`badge ${OPTIN_LABELS[optin.status]?.color} text-xs`}>
-                                  {OPTIN_LABELS[optin.status]?.icon} {OPTIN_LABELS[optin.status]?.label}
+                                  {OPTIN_LABELS[optin.status]?.icon} {OPTIN_LABELS[optin.status]?.label}{optin.status==='Bisa'&&!optin.transport_confirmed?' · transport belum pasti':''}
                                 </span>
                               ) : (
                                 <span className="text-xs text-orange-500 flex items-center gap-1">

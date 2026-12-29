@@ -48,7 +48,8 @@ export default function DutyRoster({ revision }: { revision:number }) {
   }
   return <section className="card space-y-3">
     <h2 className="font-semibold">Pemeriksaan PIC per jam misa</h2>
-    <select className="input" aria-label="Jadwal PIC" value={key} disabled={busy} onChange={e=>setKey(e.target.value)}>
+    {!slots.length && <p className="text-sm">Belum ada jam misa terbit yang terhubung ke akun ini. Minta administrator memeriksa pilihan PIC dan waktu misa.</p>}
+    <select className="input" aria-label="Jadwal PIC"  value={key} disabled={busy} onChange={e=>setKey(e.target.value)}>
       <option value="">Pilih jadwal PIC</option>
       {slots.map(s=><option key={s.event_id+'/'+s.slot} value={s.event_id+'/'+s.slot}>{formatWIB(s.starts_at,'dd MMM yyyy HH:mm')} WIB · {s.name} · Misa {s.slot}</option>)}
     </select>

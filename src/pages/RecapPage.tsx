@@ -82,6 +82,7 @@ export default function RecapPage() {
   const [dateTo,    setDateTo]   = useState(jakartaDate(new Date()));
   const personalRequest = React.useRef(0);
   const allRequest = React.useRef(0);
+  const [focus,setFocus]=useState('');
   const [filters,setFilters] = useState<Record<string,string>>({});
   const [searchName,setSearch]   = useState('');
 
@@ -210,7 +211,7 @@ export default function RecapPage() {
       const hadir = rows.filter((r: any) => r.is_hadir_tugas).length;
       const kCounts: Record<string,any> = {};
       ['K1','K2a','K2b','K3a','K3b','K3c','K4a','K4c','K5','K6'].forEach((k: any) => { kCounts[k] = rows.filter((r: any)=>r.kondisi===k).length; });
-      return { ...m, ...kCounts, jadwal: rows.filter(r=>r.is_dijadwalkan).length, rows, k6, hadir, minggu: rows.length, kCounts };
+      return { ...m, ...kCounts, belum:attendanceSummary(rows).unresolved, jadwal: rows.filter(r=>r.is_dijadwalkan).length, rows, k6, hadir, minggu: rows.length, kCounts };
     });
     setAllRekap(result);
     } catch {
@@ -252,6 +253,8 @@ export default function RecapPage() {
 
   const dimensions = {wilayah:'Wilayah',lingkungan:'Lingkungan',role:'Peran',status_jadwal:'Kesiapan'};
   const filteredAll = allRekap
+    .filter(m=>!focus || (focus==='none' && m.jadwal===0) || (focus==='often' && m.hadir>=3)
+      || (focus==='absent' && m.k6>=2) || (focus==='check' && m.belum>0))
     .filter(m=>Object.entries(filters).every(([key,v])=>!v || m[key]===v))
     .filter((m: any) => !searchName ||
       m.nama_panggilan?.toLowerCase().includes(searchName.toLowerCase()) ||
@@ -264,7 +267,7 @@ export default function RecapPage() {
 
   function handleExport() {
     if (tab === 'all') {
-      const columns = ['id', 'nama_panggilan', 'lingkungan','wilayah','role','status_jadwal','minggu','jadwal','hadir','K1','K2a','K2b','K3a','K3b','K3c','K4a','K4c','K5','K6'];
+      const columns = ['id', 'nama_panggilan', 'lingkungan','wilayah','role','status_jadwal','minggu','jadwal','hadir','belum','K1','K2a','K2b','K3a','K3b','K3c','K4a','K4c','K5','K6'];
       downloadCSV(filteredAll, columns.map(key => ({ key, label: key === 'minggu' ? 'jumlah_acara' : key })), 'rekap-semua-' + dateFrom + '-' + dateTo + '.csv');
       return;
     }
@@ -505,6 +508,11 @@ export default function RecapPage() {
       {tab === 'all' && isPengurus && (
         <div className="card overflow-hidden p-0">
           <div className="px-4 py-3 border-b border-gray-100 flex items-center justify-between flex-wrap gap-2">
+            <select aria-label="Fokus periode" value={focus} className="input w-auto" onChange={e=>setFocus(e.target.value)}>
+              <option value="">Semua dalam periode</option>
+              <option value="none">Tanpa jadwal</option><option value="often">Hadir minimal 3 kali</option>
+              <option value="absent">Minimal 2 absen terkonfirmasi</option><option value="check">Belum diputuskan</option>
+            </select>
             {Object.entries(dimensions).map(([key,label])=><select key={key} aria-label={label} className="input w-auto" value={filters[key]||''}
               onChange={e=>setFilters({...filters,[key]:e.target.value})}>
               <option value="">Semua {label}</option>
@@ -523,7 +531,7 @@ export default function RecapPage() {
                   <th className="w-8">#</th>
                   <th>Nama</th>
                   <th>Lingkungan</th>
-                  <th>Jadwal</th><th>Hadir</th>
+                  <th>Jadwal</th><th>Hadir</th><th>Belum diputuskan</th>
                   <th title="Substitusi Ideal (Mengganti + Latihan)">K1</th>
                   <th title="Tugas Utama Ideal">K2a</th>
                   <th title="Tugas Swap Ideal">K2b</th>
@@ -538,7 +546,7 @@ export default function RecapPage() {
               </thead>
               <tbody>
                 {allLoading ? (
-                  <tr><td colSpan={16} className="text-center py-8 text-gray-400">Menghitung rekap semua anggota...</td></tr>
+                  <tr><td colSpan={17} className="text-center py-8 text-gray-400">Menghitung rekap semua anggota...</td></tr>
                 ) : pgAllRekap.paged.map((m: any,i: number)=>{
                   const globalIdx = (pgAllRekap.page - 1) * pgAllRekap.pageSize + i + 1;
                   return (
@@ -546,7 +554,7 @@ export default function RecapPage() {
                       <td className="text-gray-400 dark:text-slate-400 font-mono text-[10px]">{globalIdx}</td>
                       <td className="font-semibold text-gray-900 dark:text-slate-100">{m.nama_panggilan}</td>
                       <td className="text-gray-500 dark:text-slate-300 text-[11px]">{m.lingkungan}</td>
-                      <td>{m.jadwal}</td><td className="font-bold text-blue-700 dark:text-blue-400">{m.hadir}</td>
+                      <td>{m.jadwal}</td><td className="font-bold text-blue-700 dark:text-blue-400">{m.hadir}</td><td>{m.belum}</td>
                       <td className={`text-center ${m.kCounts?.K1 > 0 ? 'font-bold text-purple-700 dark:text-purple-400' : 'text-gray-300 dark:text-slate-600'}`}>{m.kCounts?.K1 || 0}</td>
                       <td className={`text-center ${m.kCounts?.K2a > 0 ? 'font-bold text-emerald-700 dark:text-emerald-400' : 'text-gray-300 dark:text-slate-600'}`}>{m.kCounts?.K2a || 0}</td>
                       <td className={`text-center ${m.kCounts?.K2b > 0 ? 'font-bold text-green-700 dark:text-green-400' : 'text-gray-300 dark:text-slate-600'}`}>{m.kCounts?.K2b || 0}</td>

@@ -30,7 +30,7 @@ function EditPetugasSection({ ev, onSaved }: { ev: any, onSaved: () => void }) {
         const [eligibleMembers, { data: assignments, error }] = await Promise.all([
           fetchAllPages<{ id: string; nama_panggilan: string; nickname?: string; lingkungan?: string }>((from, to) =>
             supabase.from('users').select('id, nickname, nama_panggilan, lingkungan, pendidikan')
-              .eq('status', 'Active').eq('is_suspended', false).in('role', DUTY_PARTICIPANT_ROLES)
+              .eq('status', 'Active').eq('is_suspended', false).eq('status_jadwal','Siap_Bertugas').in('role', DUTY_PARTICIPANT_ROLES.filter(role=>role!=='Misdinar_Retired'))
               .order('nama_panggilan').order('id').range(from, to)),
           supabase.from('assignments').select('id, slot_number, user_id, position, users(nama_panggilan)')
             .eq('event_id', ev.id).order('position'),
@@ -213,7 +213,7 @@ function EditPetugasSection({ ev, onSaved }: { ev: any, onSaved: () => void }) {
 function PicSlotEditor({ slot, slotLabel, pics, setPics, picOptions }: {
   slot: number;
   slotLabel: string;
-  pics: { slot: number; nama: string; hp: string; urutan: number }[];
+  pics: { account_id?:string; slot: number; nama: string; hp: string; urutan: number }[];
   setPics: (fn: (prev: any[]) => any[]) => void;
   picOptions: any[];
 }) {
@@ -264,7 +264,7 @@ function PicSlotEditor({ slot, slotLabel, pics, setPics, picOptions }: {
             <span className="text-[10px] text-gray-400 w-4 shrink-0">{i + 1}.</span>
             <select
               className="input text-xs flex-1"
-              value={staffOptions.find((o: any) => o.nama_panggilan === p.nama || o.nickname === p.nama)?.nickname || ''}
+              value={staffOptions.find((o: any) => o.id === p.account_id)?.nickname || ''}
               onChange={e => updatePic(p.urutan, e.target.value)}
             >
               <option value="">— Pilih PIC —</option>
@@ -442,11 +442,14 @@ export function EditEventModal({ editEvent, setEditEvent, picOptions, loadEvents
       // Save PICs first (before saveEditEvent unmounts modal via setEditEvent(null))
       const eventId = editEvent.id;
       const pics = localPics.filter(p => p.nama?.trim());
-      if (pics.some(p => !p.account_id)) throw new Error('Pilih ulang akun PIC untuk setiap jam.');
-      const { error: picError } = await supabase.rpc('assign_slot_pics', {
-        p_event: eventId, p_rows: pics.map(({ slot, urutan, account_id }) => ({ slot, urutan, account_id })),
-      });
-      if (picError) throw picError;
+      const signature=(entries:any[])=>entries.map(p=>JSON.stringify([p.slot,p.urutan,p.account_id])).sort().join('|');
+      if(signature(pics)!==signature(editEvent.event_pics || [])){
+        if(pics.some(p=>!p.account_id))throw new Error('Pilih akun PIC untuk setiap jam.');
+        const {error}=await supabase.rpc('assign_slot_pics',{
+          p_event:eventId,p_rows:pics.map(({slot,urutan,account_id})=>({slot,urutan,account_id})),
+        });
+        if(error)throw error;
+      }
       // Then save event fields + close modal
       await saveEditEvent(fields);
       toast.success('Disimpan!');

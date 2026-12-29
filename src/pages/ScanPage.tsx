@@ -377,14 +377,22 @@ export default function ScanPage() {
       message: member.nama_panggilan + ' · ' + message, member, scanType:forceScanType, activeWindows });
   }
 
-  function openOverride(opts: {
+  async function openOverride(opts: {
     member: any; parsed: any; raw: string; isAnomaly: boolean;
     events: any[]; reason: string;
   }) {
     // Default datetime = sekarang (WIB, format datetime-local)
     const nowWIB = new Date(Date.now() + 7 * 3600 * 1000);
     const localStr = nowWIB.toISOString().slice(0, 16); // "YYYY-MM-DDTHH:mm"
-    setOverride(opts);
+    const {data:allowed,error}=await supabase.rpc('pic_slots');
+    if(error){showResult({status:'error', message:'Gagal memeriksa akses PIC. Coba lagi.'});return;}
+    const events=opts.events.map(event=>({...event,allowedSlots:(allowed||[])
+      .filter((s:any)=>s.event_id===event.id).map((s:any)=>s.slot)})).filter(e=>e.allowedSlots.length);
+    if(!events.length){
+      showResult({status:'warning',message:'Tidak ada jam misa terbit yang dapat Anda catat. Periksa penetapan akun PIC dengan administrator.'});
+      return;
+    }
+    setOverride({...opts,events});
     setOvEventId(''); setOvSlot(0);
     setOvDatetime(localStr);
     setOvReason('');
@@ -419,7 +427,7 @@ export default function ScanPage() {
 
   // ── Konfirmasi override ─────────────────────────────────────
   async function doOverride(customReasonStr?: string, customReplacedId?: string) {
-    if (!override) return;
+    if (!override || ovSubmitting) return;
     const finalReason = customReasonStr || (ovReason === 'Lainnya...' ? ovCustom.trim() : ovReason);
     if (!finalReason) { toast.error('Pilih atau isi alasan override'); return; }
     const event = override.events.find(candidate => candidate.id === ovEventId);
@@ -717,7 +725,7 @@ export default function ScanPage() {
               <select className="w-full rounded-xl bg-gray-800 text-white p-3" aria-label="Jam misa" value={ovSlot}
                 onChange={e => {setOvSlot(Number(e.target.value)); setOvReason('');}}>
                 <option value={0}>Pilih jam misa</option>
-                {overrideEvent && massSlots(overrideEvent).map(s => <option key={s.slot} value={s.slot} disabled={!s.jam}>
+                {overrideEvent && massSlots(overrideEvent).filter(s=>overrideEvent.allowedSlots.includes(s.slot)).map(s => <option key={s.slot} value={s.slot} disabled={!s.jam}>
                   {s.tanggal} · {s.jam || 'Periksa jadwal'} WIB · Misa {s.slot}
                 </option>)}
               </select>
@@ -725,10 +733,10 @@ export default function ScanPage() {
               <div>
                 <label className="text-gray-400 text-xs mb-1 flex items-center gap-1">
                   <CalendarClock size={12}/> Waktu Hadir (WIB) <span className="text-red-400">*</span>
-                  <span className="text-gray-500 ml-1">— ubah jika lupa scan</span>
+                  <span className="text-gray-500 ml-1">{override.raw.startsWith('manual:')?'— isi waktu hadir sebenarnya':'— QR memakai waktu server'}</span>
                 </label>
                 <input
-                  type="datetime-local"
+                  type="datetime-local" disabled={!override.raw.startsWith('manual:')}
                   className="w-full bg-gray-800 text-white rounded-xl px-3 py-2.5 text-sm border border-gray-700 focus:border-brand-500 focus:outline-none"
                   value={ovDatetime}
                   onChange={e => setOvDatetime(e.target.value)}

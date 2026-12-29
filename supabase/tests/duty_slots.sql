@@ -30,6 +30,14 @@ begin
     'now()', 'timestamptz ''2027-01-17 07:30+07''');
   r:=public.record_duty(eid,1,ids[3],'manual',when1,'kartu tertinggal');
   if (r->>'pending')::boolean or not exists(select from public.scan_records where id=(r->>'id')::uuid and not is_walk_in and scan_type='tugas' and input_method='manual' and duty_slot=1) then raise exception 'manual misclassified'; end if;
+  begin
+    update public.assignments set slot_number=2 where event_id=eid and user_id=ids[3];
+    raise exception 'moved recorded position';
+  exception when raise_exception then if sqlerrm not like 'Penugasan dengan%' then raise; end if; end;
+  begin
+    update public.events set draft_note=replace(draft_note,'06.00','09.00') where id=eid;
+    raise exception 'changed recorded date';
+  exception when raise_exception then if sqlerrm not like 'Jam misa sudah%' then raise; end if; end;
   if not (public.record_duty(eid,1,ids[3],'qr',null,null,null,'TR3')->>'duplicate')::boolean then raise exception 'duplicate'; end if;
   select id into aid from public.assignments where event_id=eid and user_id=ids[4];
   if public.calculate_event_rekap(eid,ids[4],'2027-01-18 01:00+07')->>'kondisi' is not null then raise exception 'K6 on incomplete'; end if;
@@ -54,5 +62,20 @@ begin
   if not (public.calculate_event_rekap(eid,ids[5],'2027-01-17 23:59+07')->>'hadir_tugas')::boolean then raise exception 'approved not counted';end if;
   perform public.review_scan_anomaly(sid,'rejected','wrong member');
   if (public.calculate_event_rekap(eid,ids[5],'2027-01-17 23:59+07')->>'hadir_tugas')::boolean then raise exception 'rejected counted';end if;
+  -- After closing only an administrator can enter a correction, and it needs review.
+  execute replace(pg_get_functiondef('public.record_duty(uuid,int,uuid,text,timestamptz,text,uuid,text,uuid)'::regprocedure),
+    '2027-01-17 07:30+07','2027-01-17 23:59+07');
+  perform set_config('request.jwt.claim.sub',ids[1]::text,true);
+  begin
+    perform public.record_duty(eid,1,ids[4],'manual',when1,'late QA');
+    raise exception 'late PIC accepted';
+  exception when raise_exception then if sqlerrm not like 'Sudah tutup%' then raise;end if;end;
+  update public.users set role='Administrator' where id=ids[6];
+  perform set_config('request.jwt.claim.sub',ids[6]::text,true);
+  r:=public.record_duty(eid,1,ids[4],'manual',when1,'correction QA');
+  if (r->>'pending')::boolean is not true then raise exception 'late manual auto accepted';end if;
+  if public.calculate_event_rekap(eid,ids[4],'2027-01-17 23:59+07')->>'kondisi' is not null then raise exception 'K6 during review';end if;
+  perform public.review_scan_anomaly((r->>'id')::uuid,'approved','verified QA');
+  if public.calculate_event_rekap(eid,ids[4],'2027-01-17 23:59+07')->>'kondisi' is distinct from 'K3a' then raise exception 'late correction failed';end if;
 end $test$;
 rollback;
