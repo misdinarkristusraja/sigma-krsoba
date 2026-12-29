@@ -13,9 +13,9 @@ describe('majorMassService', () => {
     ];
 
     const mockRekap = [
-      { user_id: 'u1', poin: 15, kondisi: 'K2a' },
-      { user_id: 'u1', poin: 5, kondisi: 'K1' },
-      { user_id: 'u2', poin: -1, kondisi: 'K6' },
+      { user_id: 'u1', is_hadir_tugas:true,poin: 15, kondisi: 'K2a' },
+      { user_id: 'u1', is_hadir_tugas:true,poin: 5, kondisi: 'K1' },
+      { user_id: 'u2', is_hadir_tugas:false,poin: -1, kondisi: 'K6' },
     ];
 
     const mockScans = [
@@ -36,6 +36,7 @@ describe('majorMassService', () => {
         if (table === 'rekap_poin_acara') {
           return {
             select: vi.fn().mockReturnThis(),
+            eq: vi.fn().mockReturnThis(),
             gte: vi.fn().mockReturnThis(),
             lte: vi.fn().mockReturnThis(),
             order: vi.fn().mockReturnThis(),
@@ -46,6 +47,7 @@ describe('majorMassService', () => {
           return {
             select: vi.fn().mockReturnThis(),
             in: vi.fn().mockReturnThis(),
+            eq: vi.fn().mockReturnThis(),
             gte: vi.fn().mockReturnThis(),
             lte: vi.fn().mockReturnThis(),
             order: vi.fn().mockReturnThis(),
@@ -79,8 +81,9 @@ describe('majorMassService', () => {
     expect(u1.totalHadirTugas).toBe(2);
     expect(u1.isSenior).toBe(true);
 
-    // u2: poin (-1) + hadirTugas (1) - K6 (1*5=5) = -1 + 1 - 5 = -5, isSenior: false
-    expect(u2.kScore).toBe(-5);
+    // A raw scan without verified duty cannot add a point.
+    expect(u2.totalHadirTugas).toBe(0);
+    expect(u2.kScore).toBe(-6);
     expect(u2.k6Count).toBe(1);
     expect(u2.isSenior).toBe(false);
   });

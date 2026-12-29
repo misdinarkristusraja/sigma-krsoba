@@ -21,25 +21,17 @@ export async function fetchMajorMassPoolAndScores(
     .from('users')
     .select('id, nickname, nama_lengkap, nama_panggilan, pendidikan, lingkungan')
     .eq('status', 'Active')
-    .eq('is_suspended', false)
-    .in('role', DUTY_PARTICIPANT_ROLES);
+    .eq('is_suspended', false).eq('status_jadwal','Siap_Bertugas')
+    .in('role', DUTY_PARTICIPANT_ROLES.filter(r=>r!=='Misdinar_Retired'));
 
   if (userError) throw userError;
   if (!users || users.length === 0) return [];
 
   // Fetch event results by the actual date of the duty.
   const rekapData = await fetchAllPages<any>((from, to) => supabase
-    .from('rekap_poin_acara').select('user_id, poin, kondisi, events!inner(tanggal_tugas)')
-    .gte('events.tanggal_tugas', rules.evalStartDate).lte('events.tanggal_tugas', rules.evalEndDate)
+    .from('rekap_poin_acara').select('user_id,poin,kondisi,is_hadir_tugas,service_date,events!inner(is_draft)')
+    .eq('events.is_draft',false).gte('service_date', rules.evalStartDate).lte('service_date', rules.evalEndDate)
     .order('event_id').order('user_id').range(from, to));
-
-  // 3. Fetch scan records for duty attendance count
-  const scanData = await fetchAllPages<any>((from, to) => supabase
-    .from('scan_records').select('user_id, scan_type')
-    .in('scan_type', ['tugas', 'walkin_tugas'])
-    .gte('timestamp', `${rules.evalStartDate}T00:00:00+07:00`)
-    .lte('timestamp', `${rules.evalEndDate}T23:59:59.999+07:00`)
-    .order('id').range(from, to));
 
   // Aggregate per user
   const pointsMap: Record<string, number> = {};
@@ -61,11 +53,9 @@ export async function fetchMajorMassPoolAndScores(
     }
   });
 
-  (scanData || []).forEach((s: any) => {
-    if (dutyCountMap[s.user_id] !== undefined) {
-      dutyCountMap[s.user_id] += 1;
-    }
-  });
+  for (const r of rekapData) {
+    if (r.is_hadir_tugas && dutyCountMap[r.user_id] !== undefined) dutyCountMap[r.user_id]++;
+  }
 
   return users.map((u: any): MajorMassMember => {
     const kScore = calculateMemberScore({

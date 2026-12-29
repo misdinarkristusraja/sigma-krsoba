@@ -193,14 +193,14 @@ export default function ScanRecordsPage() {
                 <th>Event</th>
                 <th>Scanner</th>
                 <th>QR</th>
-                <th>Status</th>
+                <th>Status</th><th>Tindakan</th>
               </tr>
             </thead>
             <tbody>
               {loading ? (
-                <tr><td colSpan={7} className="text-center py-10 text-gray-400 dark:text-slate-400">Memuat...</td></tr>
+                <tr><td colSpan={8} className="text-center py-10 text-gray-400 dark:text-slate-400">Memuat...</td></tr>
               ) : filtered.length === 0 ? (
-                <tr><td colSpan={7} className="text-center py-10 text-gray-400 dark:text-slate-400">Tidak ada data</td></tr>
+                <tr><td colSpan={8} className="text-center py-10 text-gray-400 dark:text-slate-400">Tidak ada data</td></tr>
               ) : filtered.slice(page*PAGE_SIZE,(page+1)*PAGE_SIZE).map(r => {
                 const sl = SCAN_TYPE_LABELS[r.scan_type] || { label: r.scan_type, color: 'badge-gray' };
                 return (
@@ -232,7 +232,7 @@ export default function ScanRecordsPage() {
                         : <span className="flex items-center gap-1 text-xs text-green-600"><CheckCircle size={12} /> OK</span>
                       }
                     </td>
-                    {isPengurus && (
+                    {profile && (
                       <td>
                         <div className="flex items-center gap-1">
                           {r.is_anomaly && !r.anomaly_review_status && <>

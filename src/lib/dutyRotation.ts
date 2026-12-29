@@ -27,7 +27,7 @@ export function parseRotation(value: string | null | undefined): RotationRules {
   return rules;
 }
 
-interface Candidate { id: string; created_at: string; nama_panggilan?: string; lingkungan?: string }
+interface Candidate { role?:string; status_jadwal?:string; leave?:{starts:string;ends:string}[]; id: string; created_at: string; nama_panggilan?: string; lingkungan?: string }
 export interface DutyBooking { user_id: string; date: string }
 
 export function isJunior(createdAt: string, dutyDate: string): boolean {
@@ -45,6 +45,8 @@ function dayNumber(date: string): number {
 }
 
 export function dutyPriority(member: Candidate, history: number[], slot: ParsedSlotSchedule, rules: RotationRules) {
+  if (member.role==='Misdinar_Retired' || (member.status_jadwal && member.status_jadwal!=='Siap_Bertugas')
+      || member.leave?.some(l=>l.starts<=slot.tanggal && l.ends>=slot.tanggal)) return null;
   if (isJunior(member.created_at, slot.tanggal) && !rules.juniorTimes.includes(slot.jam.replace('.', ':'))) return null;
   const day = dayNumber(slot.tanggal);
   history = history.filter(value => value >= dayNumber(periodStart(slot.tanggal)));
@@ -98,14 +100,15 @@ export function allocateDuties(
 }
 
 export async function loadDutyRotation(db: any) {
-  const [settings, members, rows] = await Promise.all([
+  const [settings, members, rows, leave] = await Promise.all([
     db.from('system_config').select('value').eq('key', ROTATION_KEY).maybeSingle(),
-    fetchAllPages<Candidate>((from, to) => db.from('users').select('id, created_at, nama_panggilan, lingkungan').eq('status', 'Active')
+    fetchAllPages<Candidate>((from, to) => db.from('users').select('id, created_at, nama_panggilan, lingkungan, role, status_jadwal').eq('status', 'Active')
       .eq('is_suspended', false).in('role', DUTY_PARTICIPANT_ROLES).order('id').range(from, to)),
     fetchAllPages<{ user_id: string; slot_number: number; events: Parameters<typeof massSlots>[0] }>((from, to) =>
       db.from('assignments')
         .select('id, user_id, slot_number, events!inner(tanggal_tugas, tipe_event, draft_note, jumlah_misa, is_draft)')
         .order('id').range(from, to)),
+    fetchAllPages<{user_id:string;starts:string;ends:string}>((a,b)=>db.from('duty_leave').select('id,user_id,starts,ends').order('id').range(a,b)),
   ]);
   if (settings.error) throw settings.error;
   const bookings: DutyBooking[] = rows.flatMap(row => {
@@ -113,5 +116,6 @@ export async function loadDutyRotation(db: any) {
     const slot = massSlots(row.events).find(entry => entry.slot === row.slot_number);
     return slot?.tanggal ? [{ user_id: row.user_id, date: slot.tanggal }] : [];
   });
-  return { rules: parseRotation(settings.data?.value), members, bookings };
+  return { rules: parseRotation(settings.data?.value), members:members.filter(m=>m.role!=='Misdinar_Retired' && (!m.status_jadwal || m.status_jadwal==='Siap_Bertugas'))
+    .map(m=>({...m, leave:leave.filter(l=>l.user_id===m.id)})), bookings };
 }

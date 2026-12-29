@@ -1,3 +1,4 @@
+import LeaveForm from './LeaveForm';
 import { jakartaDate } from '../lib/jakartaDate';
 import React from 'react';
 import { Link } from 'react-router-dom';
@@ -150,12 +151,12 @@ export default function DashboardPage() {
       { count: tukarBulanIni },
     ] = await Promise.all([
       supabase.from('users').select('*', { count:'exact', head:true })
-        .eq('status','Active').in('role',['Misdinar_Aktif','Misdinar_Retired']),
+        .eq('status','Active').in('role',['Misdinar_Aktif','Pengurus']).eq('is_suspended',false).eq('status_jadwal','Siap_Bertugas'),
       supabase.from('users').select('*', { count:'exact', head:true }).eq('status','Pending'),
-      supabase.from('scan_records').select('*', { count:'exact', head:true })
-        .gte('timestamp', monthStart + 'T00:00:00+07:00'),
-      supabase.from('assignments').select('id, events!inner(tanggal_tugas,is_draft)', { count:'exact', head:true })
-        .eq('events.is_draft', false).gte('events.tanggal_tugas', monthStart).lt('events.tanggal_tugas', end),
+      supabase.from('rekap_poin_acara').select('event_id,events!inner(is_draft)',{count:'exact',head:true})
+        .eq('events.is_draft',false).eq('is_hadir_tugas',true).gte('service_date',monthStart).lte('service_date',todayStr),
+      supabase.from('rekap_poin_acara').select('event_id,events!inner(is_draft)',{count:'exact',head:true})
+        .eq('events.is_draft',false).eq('is_dijadwalkan',true).gte('service_date',monthStart).lte('service_date',todayStr),
       supabase.from('swap_requests').select('*', { count:'exact', head:true })
         .gte('created_at', monthStart + 'T00:00:00+07:00'),
     ]);
@@ -167,8 +168,8 @@ export default function DashboardPage() {
     setPengurusStats({
       totalAktif:     totalAktif     || 0,
       totalPending:   totalPending   || 0,
-      scanBulanIni:   scanBulanIni   || 0,
-      jadwalBulanIni: jadwalBulanIni || 0,
+      scanBulanIni:   scanBulanIni   ?? '—',
+      jadwalBulanIni: jadwalBulanIni ?? '—',
       tukarBulanIni:  tukarBulanIni  || 0,
       absenBulanIni:  absenCount ?? 0,
     });
@@ -223,6 +224,7 @@ export default function DashboardPage() {
         </div>
       </div>
 
+      {profile && ['Misdinar_Aktif','Pengurus'].includes(profile.role) && <LeaveForm key={profile.id} userId={profile.id}/>}
       {/* Banner Daftar Ulang */}
       {reregBanner === 'open_not_done' && (
         <Link to="/daftar-ulang"
@@ -297,9 +299,9 @@ export default function DashboardPage() {
               animate="visible"
             >
               {[
-                { label:'Misdinar Aktif',  val: pengurusStats.totalAktif,     color:'bg-brand-50 dark:bg-amber-950/40 text-brand-800 dark:text-amber-300'   },
+                { label:'Siap bertugas',  val: pengurusStats.totalAktif,     color:'bg-brand-50 dark:bg-amber-950/40 text-brand-800 dark:text-amber-300'   },
                 { label:'Pendaftar Baru',  val: pengurusStats.totalPending,   color:'bg-yellow-50 dark:bg-amber-950/40 text-yellow-700 dark:text-amber-400' },
-                { label:'Total Scan',      val: pengurusStats.scanBulanIni,   color:'bg-green-50 dark:bg-emerald-950/40 text-green-700 dark:text-emerald-300'   },
+                { label:'Hadir tugas',      val: pengurusStats.scanBulanIni,   color:'bg-green-50 dark:bg-emerald-950/40 text-green-700 dark:text-emerald-300'   },
                 { label:'Jadwal Dibuat',   val: pengurusStats.jadwalBulanIni, color:'bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300'     },
                 { label:'Tukar Jadwal',    val: pengurusStats.tukarBulanIni,  color:'bg-purple-50 dark:bg-purple-950/40 text-purple-700 dark:text-purple-300' },
                 { label:'Absen Bulan Ini', val: pengurusStats.absenBulanIni,  color:'bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300'       },

@@ -4,7 +4,8 @@ const supabase = supabaseTyped as any;
 import { useAuth } from '../contexts/AuthContext';
 import { formatDate, getLiturgyClass, LITURGY_COLORS } from '../lib/utils';
 import { effectiveDate, massSlots } from '../lib/swapUtils';
-import { DUTY_PARTICIPANT_ROLES } from '../lib/dutyRotation';
+import { availabilityWindow } from '../lib/availability';
+import { allocateDuties, loadDutyRotation } from '../lib/dutyRotation';
 import { trainingSessions } from '../lib/trainingSessions';
 import { getLiturgiByDate, getLiturgiByMonth, HARI_RAYA_NO_HARIAN, getFirstFriday, getSabtuImam } from '../lib/liturgiData2026';
 import { fetchGcatholicMonth, clearGcatholicCache } from '../lib/gcatholicUtils';
@@ -153,11 +154,10 @@ export function ScheduleDailyPage() {
     });
   }
 
-  // Target bulan opt-in = bulan berikutnya dari bulan yang dipilih
-  const nextMonth = month === 12 ? 1  : month + 1;
-  const nextYear  = month === 12 ? year + 1 : year;
-  const thisDay   = new Date().getDate();
-  const isOptinWindow = thisDay >= 10 && thisDay <= 20;
+  const {open:isOptinWindow,start,end} = availabilityWindow();
+  const [nextYear,nextMonth] = start.split('-').map(Number);
+  const [excluded,setExcluded] = useState<string[]>([]);
+  const [transport,setTransport] = useState(false);
 
   const loadEvents = useCallback(async () => {
     setLoading(true);
@@ -182,11 +182,11 @@ export function ScheduleDailyPage() {
   useEffect(() => {
     if (!profile) return;
     supabase.from('misa_harian_availability')
-      .select('status, tanggal_tidak_bisa')
+      .select('status, tanggal_tidak_bisa, transport_confirmed')
       .eq('user_id', profile.id)
       .eq('tahun', nextYear).eq('bulan', nextMonth)
       .maybeSingle()
-      .then(({ data }: any) => setMyOptin(data));
+      .then(({ data }: any) => {setMyOptin(data);setTransport(!!data?.transport_confirmed);setExcluded(data?.tanggal_tidak_bisa || []);});
   }, [profile, nextMonth, nextYear]);
 
   async function loadOptinList() {
@@ -207,9 +207,10 @@ export function ScheduleDailyPage() {
 
   // ── Simpan opt-in (user sendiri) ────────────────────────
   async function saveOptin(status: any) {
-    if (!profile) return;
+    if (!profile || !isOptinWindow) return;
+    if(status==='Bisa' && !transport){toast.error('Pastikan transport lebih dulu'); return;}
     const { error } = await supabase.from('misa_harian_availability').upsert({
-      user_id: profile.id, tahun: nextYear, bulan: nextMonth, status,
+      user_id: profile.id, transport_confirmed: status==='Bisa' && transport, tanggal_tidak_bisa:excluded, tahun: nextYear, bulan: nextMonth, status,
       updated_at: new Date().toISOString(),
     }, { onConflict: 'user_id,tahun,bulan' });
     if (error) { toast.error(error.message); return; }
@@ -220,7 +221,7 @@ export function ScheduleDailyPage() {
   // ── Edit opt-in oleh Pengurus/Admin untuk user lain ─────
   async function saveOptinForUser(userId: any, status: any) {
     const { error } = await supabase.from('misa_harian_availability').upsert({
-      user_id: userId, tahun: nextYear, bulan: nextMonth, status,
+      user_id: userId, transport_confirmed:false, tahun: nextYear, bulan: nextMonth, status,
       updated_at: new Date().toISOString(),
     }, { onConflict: 'user_id,tahun,bulan' });
     if (error) { toast.error(error.message); return; }
@@ -234,7 +235,7 @@ export function ScheduleDailyPage() {
 
   // ── Bulk set: set semua yang belum isi ──────────────────
   async function bulkSetOptin(status: any) {
-    const belumIsi = optinList.filter((u: any) => !u.optin && !u.is_tarakanita);
+    const belumIsi = optinList.filter((u: any) => !u.optin);
     if (!belumIsi.length) { toast('Semua sudah mengisi opt-in'); return; }
     if (!confirm(`Set ${belumIsi.length} anggota yang belum isi ke "${OPTIN_LABELS[status]?.label}"?`)) return;
 
@@ -291,8 +292,9 @@ export function ScheduleDailyPage() {
 
   async function removeAssignment(userId: string) {
     if (!editModal) return;
-    await supabase.from('assignments').delete()
+    const {error}=await supabase.from('assignments').delete()
       .eq('event_id', editModal.ev.id).eq('user_id', userId);
+    if(error){toast.error(error.message);return;}
     setEditModal(m => m ? { ...m, assignments: m.assignments.filter((a: any) => a.user_id !== userId) } : null);
   }
 
@@ -497,15 +499,11 @@ export function ScheduleDailyPage() {
     try {
       setProgress({ label: 'Menyiapkan pool petugas...', current: 0, total: 1 });
       const padM = String(month).padStart(2, '0');
-      const [optinResult, tarakanitaResult, picResult] = await Promise.all([
+      const [optinResult, rotation, picResult] = await Promise.all([
         supabase.from('misa_harian_availability')
-          .select('user_id, status, tanggal_tidak_bisa')
-          .eq('tahun', year).eq('bulan', month)
-          .in('status', ['Bisa', 'Pas_Libur']),
-        supabase.from('users')
-          .select('id, nickname, nama_panggilan, lingkungan, pendidikan')
-          .eq('is_tarakanita', true).eq('status', 'Active').eq('is_suspended', false)
-          .in('role', DUTY_PARTICIPANT_ROLES),
+          .select('user_id,status,tanggal_tidak_bisa')
+          .eq('tahun',year).eq('bulan',month).eq('status','Bisa').eq('transport_confirmed',true),
+        loadDutyRotation(supabase),
         supabase.from('users')
           .select('id, nama_panggilan, hp_anak, hp_ortu')
           .in('role', ['Administrator','Pengurus'])
@@ -513,27 +511,13 @@ export function ScheduleDailyPage() {
           .eq('dapat_pic_harian', true)
           .order('nama_panggilan'),
       ]);
-      const poolError = optinResult.error || tarakanitaResult.error || picResult.error;
+      const poolError = optinResult.error || picResult.error;
       if (poolError) throw poolError;
       const { data: optins } = optinResult;
-      const { data: tarakanita } = tarakanitaResult;
-      const { data: pengurusPool } = picResult;
-      const { data: optinUsers, error: optinError } = optins?.length
-        ? await supabase.from('users')
-            .select('id, nickname, nama_panggilan, lingkungan, pendidikan')
-            .in('id', optins.map((o: any) => o.user_id))
-            .eq('status', 'Active').eq('is_suspended', false)
-        : { data: [], error: null };
-      if (optinError) throw optinError;
-
-      const poolMap: Record<string,any> = {};
-      [...(tarakanita||[]), ...(optinUsers||[])].forEach((u: any) => { poolMap[u.id] = u; });
-      const pool = Object.values(poolMap);
-      if (!pool.length) {
-        toast.error('Pool kosong! Tidak ada yang opt-in atau Tarakanita.');
-        setProgress(null);
-        return;
-      }
+      const {data:pengurusPool} = picResult;
+      const optedIn = new Set((optins||[]).map((o:any)=>o.user_id));
+      const pool = rotation.members.filter(u=>optedIn.has(u.id));
+      let vacancies=0;
       const tidakBisaMap: Record<string,any> = {};
       (optins||[]).forEach((o: any) => { if (o.tanggal_tidak_bisa) tidakBisaMap[o.user_id] = o.tanggal_tidak_bisa; });
 
@@ -559,7 +543,7 @@ export function ScheduleDailyPage() {
       );
 
       setProgress({ label: 'Membuat jadwal misa harian...', current: 0, total: workdays.length });
-      let poolIdx = 0, picIdx = 0, created = 0, skipped = weekdays.length - workdays.length;
+      let picIdx = 0, created = 0, skipped = weekdays.length - workdays.length;
 
       for (let wi = 0; wi < workdays.length; wi++) {
         const { date, dow } = workdays[wi];
@@ -582,17 +566,16 @@ export function ScheduleDailyPage() {
           is_draft:       true,
           gcatholic_fetched: true,
         }).select().single();
-        if (evErr) { console.error(evErr.message); continue; }
-
-        const available = pool.filter(u => !(tidakBisaMap[u.id]||[]).includes(date));
-        const count     = Math.min(2, available.length);
-        const assigns   = [];
-        for (let ai = 0; ai < count; ai++) {
-          const u = available[poolIdx % available.length];
-          poolIdx++;
-          assigns.push({ event_id: ev.id, user_id: u.id, slot_number: 1, position: ai+1 });
+        if (evErr) throw evErr;
+        const available=pool.filter(u=>!(tidakBisaMap[u.id]||[]).includes(date));
+        const assigns=allocateDuties(available,[{slot:1,tanggal:date,jam:'07:00'}],rotation.bookings,rotation.rules,2)
+          .map(a=>({...a,event_id:ev.id}));
+        if(assigns.length){
+          const {error}=await supabase.from('assignments').insert(assigns);
+          if(error) throw error;
+          rotation.bookings.push(...assigns.map(a=>({date,user_id:a.user_id})));
         }
-        if (assigns.length) await supabase.from('assignments').insert(assigns);
+        vacancies+=2-assigns.length;
 
         // Assign PIC from Pengurus pool (rotating)
         if (pengurusPool?.length) {
@@ -607,7 +590,7 @@ export function ScheduleDailyPage() {
       }
 
       setProgress({ label: 'Selesai!', current: workdays.length, total: workdays.length });
-      toast.success(`✅ ${created} event dibuat${skipped ? `, ${skipped} dilewati` : ''}!`);
+      toast.success(`✅ ${created} event dibuat, ${vacancies} posisi kosong${skipped ? `, ${skipped} dilewati` : ''}!`);
       loadEvents();
     } catch (err: any) {
       toast.error('Gagal: ' + (err as any).message);
@@ -780,7 +763,7 @@ export function ScheduleDailyPage() {
     bisa:      optinList.filter((u: any) => u.optin?.status === 'Bisa').length,
     tidakBisa: optinList.filter((u: any) => u.optin?.status === 'Tidak_Bisa').length,
     pasLibur:  optinList.filter((u: any) => u.optin?.status === 'Pas_Libur').length,
-    belumIsi:  optinList.filter((u: any) => !u.optin && !u.is_tarakanita).length,
+    belumIsi:  optinList.filter((u: any) => !u.optin).length,
     tarakanita:optinList.filter((u: any) => u.is_tarakanita).length,
   };
 
@@ -885,6 +868,14 @@ export function ScheduleDailyPage() {
               {pubCount > 0  && <div className="badge-green flex items-center gap-1.5 px-3 py-1.5"><Globe size={13}/>{pubCount} published</div>}
             </div>
           )}
+          {canOptInAsPetugas && isOptinWindow && <section className="card space-y-2">
+            <label><input type="checkbox" checked={transport} onChange={e=>setTransport(e.target.checked)}/> Transport sudah pasti untuk tanggal yang saya pilih</label>
+            <p className="text-sm">Pilih tanggal yang tidak bisa, lalu simpan dengan tombol Bisa. Pas Libur menunggu verifikasi kalender. Konfirmasi ulang dengan PIC sehari sebelumnya.</p>
+            <div className="flex flex-wrap gap-1">{Array.from({length:Number(end.slice(-2))},(_,i)=>{
+              const day=start.slice(0,8)+String(i+1).padStart(2,'0');
+              return <button key={day} aria-pressed={excluded.includes(day)} className={excluded.includes(day)?'btn-primary':'btn-outline'} onClick={()=>setExcluded(old=>old.includes(day)?old.filter(x=>x!==day):[...old,day])}>{i+1}</button>;
+            })}</div>
+          </section>}
           {canOptInAsPetugas && isOptinWindow && (
             <div className="bg-blue-50 dark:bg-slate-800 border border-blue-200 dark:border-slate-700 rounded-xl p-4 flex items-center gap-3 flex-wrap">
               <Bell size={18} className="text-blue-600 dark:text-blue-400 flex-shrink-0"/>
@@ -904,13 +895,6 @@ export function ScheduleDailyPage() {
               </div>
             </div>
           )}
-          {profile?.is_tarakanita && (
-            <div className="bg-blue-50 dark:bg-slate-800 border border-blue-200 dark:border-slate-700 rounded-xl p-3 flex items-center gap-2">
-              <CheckCircle size={16} className="text-blue-600 dark:text-blue-400"/>
-              <p className="text-sm text-blue-700 dark:text-blue-300">Kamu Tarakanita — otomatis masuk pool Misa Harian.</p>
-            </div>
-          )}
-
           <div className="card overflow-hidden p-0" ref={tableRef}>
             <div className="px-4 py-3 bg-brand-800 text-white">
               <p className="font-bold text-center text-lg tracking-wide">JADWAL MISA HARIAN — {MONTHS[month-1].toUpperCase()} {year}</p>
@@ -1455,7 +1439,15 @@ export function ScheduleDailyPage() {
             ))}
           </div>
 
-          {canOptInAsPetugas && (
+          {canOptInAsPetugas && isOptinWindow && <section className="card space-y-2">
+            <label><input type="checkbox" checked={transport} onChange={e=>setTransport(e.target.checked)}/> Transport sudah pasti untuk tanggal yang saya pilih</label>
+            <p className="text-sm">Pilih tanggal yang tidak bisa, lalu simpan dengan tombol Bisa. Pas Libur menunggu verifikasi kalender. Konfirmasi ulang dengan PIC sehari sebelumnya.</p>
+            <div className="flex flex-wrap gap-1">{Array.from({length:Number(end.slice(-2))},(_,i)=>{
+              const day=start.slice(0,8)+String(i+1).padStart(2,'0');
+              return <button key={day} aria-pressed={excluded.includes(day)} className={excluded.includes(day)?'btn-primary':'btn-outline'} onClick={()=>setExcluded(old=>old.includes(day)?old.filter(x=>x!==day):[...old,day])}>{i+1}</button>;
+            })}</div>
+          </section>}
+          {canOptInAsPetugas && isOptinWindow && (
             <div className="card">
               <h3 className="font-semibold text-gray-700 mb-3">Status Opt-in Kamu — {MONTHS[nextMonth-1]} {nextYear}</h3>
               <div className="flex gap-3 flex-wrap">
@@ -1530,11 +1522,7 @@ export function ScheduleDailyPage() {
                             <td className="text-sm text-gray-600">{u.lingkungan}</td>
                             <td><span className="badge-gray">{u.pendidikan||'—'}</span></td>
                             <td>
-                              {u.is_tarakanita ? (
-                                <span className="badge-blue flex items-center gap-1 w-fit text-xs">
-                                  <CheckCircle size={11}/> Otomatis
-                                </span>
-                              ) : optin ? (
+                              {optin ? (
                                 <span className={`badge ${OPTIN_LABELS[optin.status]?.color} text-xs`}>
                                   {OPTIN_LABELS[optin.status]?.icon} {OPTIN_LABELS[optin.status]?.label}
                                 </span>
@@ -1545,9 +1533,7 @@ export function ScheduleDailyPage() {
                               )}
                             </td>
                             <td>
-                              {u.is_tarakanita ? (
-                                <span className="text-xs text-gray-400">—</span>
-                              ) : !isEditing ? (
+                              {!isEditing ? (
                                 <button onClick={() => setEditOptinId(u.id)}
                                   className="btn-ghost btn-sm gap-1 text-xs">
                                   <Edit2 size={12}/> Ubah
