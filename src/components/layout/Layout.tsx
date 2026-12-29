@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import NotificationBell from '../ui/NotificationBell';
 import DarkModeToggle from '../ui/DarkModeToggle';
 import NotificationPromptModal from '../ui/NotificationPromptModal';
+import {AttendanceNav,ClassicLink,usePreviewUX} from '../PreviewUX';
 import { Outlet, NavLink, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext';
 import {
@@ -131,6 +132,9 @@ export default function Layout() {
   const { profile, role, isPengurus, loading: authLoading, signOut } = useAuth();
   const navigate  = useNavigate();
   const location  = useLocation();
+  const simple=usePreviewUX();
+  const attendance=['/scan','/scan-qr','/scan-latihan','/scan-records','/riwayat-scan','/presensi','/absensi'].includes(location.pathname);
+
   const [open,       setOpen]      = useState(false);
   const [hiddenKeys, setHiddenKeys]= useState<Record<string, boolean>>({});
   const [natalStatus, setNatalStatus] = useState<string>('disabled');
@@ -371,7 +375,9 @@ export default function Layout() {
                 exit={{ opacity: 0, y: -6 }}
                 transition={{ duration: 0.22, ease: [0.4, 0, 0.2, 1] }}
               >
+                {simple && attendance && role && ['Administrator','Pengurus','Pelatih','Pendamping'].includes(role) && <AttendanceNav/>}
                 <Outlet/>
+                {simple && (attendance || ['/dashboard','/pic-misa-besar'].includes(location.pathname)) && <ClassicLink/>}
               </motion.div>
             </AnimatePresence>
           </div>

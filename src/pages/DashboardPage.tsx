@@ -1,3 +1,4 @@
+import {usePreviewUX} from '../components/PreviewUX';
 import LeaveForm from './LeaveForm';
 import { jakartaDate } from '../lib/jakartaDate';
 import React from 'react';
@@ -50,7 +51,8 @@ export default function DashboardPage() {
 
   const { data: upcomingEvents, loading: loadingEvents } = useEvents(3);
   const { data: swapBoard }                              = useSwapRequests({ mode: 'board', limit: 5, userId: profile?.id });
-  const { data: mySchedule, error: scheduleError, refetch: reloadSchedule }                             = useSchedule(profile?.id);
+  const simple = usePreviewUX();
+  const { data: mySchedule, loading:scheduleLoading, error: scheduleError, refetch: reloadSchedule }                             = useSchedule(profile?.id);
   const { data: stats, loading: loadingStats }           = useMemberStats(profile?.id);
   const { isOpen: optinWindow }                          = useOptinWindow();
 
@@ -176,6 +178,8 @@ export default function DashboardPage() {
     setLoadingPStats(false);
   }
 
+  const nextDuty=mySchedule.find(a=>a.kind==='Tugas' && a.status!=='Hadir');
+  const nextPractice=mySchedule.find(a=>a.kind==='Latihan' && a.status!=='Hadir');
   const greeting = () => {
     const h = new Date().getHours();
     if (h < 11) return 'Selamat Pagi';
@@ -195,7 +199,7 @@ export default function DashboardPage() {
   return (
     <div className="space-y-6">
       {/* Natal Announcement Hero Banner (if active) */}
-      <NatalHeroBanner />
+      {!simple && <NatalHeroBanner />}
 
       {/* Majestic Royal Welcome Banner */}
       <div className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-brand-900 via-brand-800 to-amber-700 p-6 sm:p-8 text-white shadow-2xl">
@@ -204,17 +208,19 @@ export default function DashboardPage() {
         </div>
         <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="space-y-1">
-            <span className="inline-block px-3 py-1 bg-amber-500/20 text-amber-300 rounded-full text-xs font-semibold tracking-wide border border-amber-300/30">
+            {!simple && <span className="inline-block px-3 py-1 bg-amber-500/20 text-amber-300 rounded-full text-xs font-semibold tracking-wide border border-amber-300/30">
               ✨ SIGMA v.2 — Kristus Raja
-            </span>
+            </span>}
             <h1 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
               Berkah Dalem{nama ? `, ${nama}` : ''}! 👋
             </h1>
-            <p className="text-brand-100 text-xs sm:text-sm font-medium">
+            {!simple && <p className="text-brand-100 text-xs sm:text-sm font-medium">
               "Serve the Lord with Gladness" — Melayani dengan Sukacita dan Kesetiaan.
-            </p>
+            </p>}
+            {simple && <p className="text-sm text-amber-100">{formatDate(jakartaDate(new Date()),'EEEE, dd MMMM yyyy')}</p>}
           </div>
-
+          {simple && <Link className="flex items-center justify-center gap-2 rounded-xl bg-white px-4 min-h-11 text-brand-900 font-bold text-sm" to={isPelatih?'/scan-qr':'/kartu'}>
+            <QrCode size={18}/>{isPelatih?'Buka presensi':'Kartu saya'}</Link>}
           {isPengurus && pendingRegs > 0 && (
             <Link to="/anggota" className="flex items-center gap-2 bg-amber-400 text-slate-950 font-bold rounded-2xl px-4 py-2.5 shadow-lg hover:bg-amber-300 transition-all hover:scale-105">
               <Bell size={16} className="animate-bounce" />
@@ -224,6 +230,29 @@ export default function DashboardPage() {
         </div>
       </div>
 
+      {simple && <>
+        <section className="card">
+          <div className="flex items-center justify-between mb-3">
+            <h2 className="font-bold dark:text-white">Agenda saya</h2>
+            <Link className="inline-flex items-center min-h-11 text-sm text-brand-800 dark:text-amber-400" to="/jadwal-saya">Semua jadwal <ChevronRight size={16}/></Link>
+          </div>
+          {scheduleLoading ? <p role="status">Memuat agenda…</p> : scheduleError ?
+            <button className="btn-outline" onClick={()=>void reloadSchedule()}>Muat ulang agenda</button> :
+            !nextDuty && !nextPractice ? <p className="text-sm text-slate-500 dark:text-slate-300">Belum ada tugas atau latihan berikutnya.</p> :
+            <div className="grid gap-3 sm:grid-cols-2">{mySchedule.filter(item=>item===nextDuty || item===nextPractice).map(item=>
+              <article className="rounded-xl p-4 bg-brand-50 dark:bg-slate-800" key={item.id}>
+                <p className="text-xs font-bold uppercase tracking-wider text-brand-800 dark:text-amber-400">{item.kind}</p>
+                <p className="font-semibold text-lg mt-1">{formatDate(item.date,'EEEE, dd MMM')}{item.time && ' · '+item.time+' WIB'}</p>
+                <p className="text-sm">{item.name}{item.location && ' · '+item.location}</p>
+              </article>)}</div>}
+          <div className="mt-4 flex flex-wrap gap-x-5 border-t pt-3 dark:border-slate-700 text-sm font-semibold text-brand-800 dark:text-amber-400">
+            {isPelatih && <Link className="py-3" to="/scan-records">Pemeriksaan PIC</Link>}
+            {isPelatih && <Link className="py-3" to="/kartu">Kartu saya</Link>}
+            <Link className="py-3" to="/rekap">Rekap saya</Link>
+          </div>
+        </section>
+        <NatalHeroBanner/>
+      </>}
       {profile && ['Misdinar_Aktif','Pengurus'].includes(profile.role) && <LeaveForm key={profile.id} userId={profile.id}/>}
       {/* Banner Daftar Ulang */}
       {reregBanner === 'open_not_done' && (
@@ -284,6 +313,7 @@ export default function DashboardPage() {
         </div>
       )}
 
+      <MoreDashboard simple={simple}>
       {/* Pengurus stats */}
       {isPengurus && (
         <div className="card">
@@ -563,8 +593,16 @@ export default function DashboardPage() {
           )}
         </div>
       </div>
+      </MoreDashboard>
     </div>
   );
+}
+
+function MoreDashboard({simple,children}:{simple:boolean;children:React.ReactNode}){
+  if(!simple)return <>{children}</>;
+  return <details className="card"><summary className="cursor-pointer py-2 font-semibold">Statistik, kegiatan dan pintasan</summary>
+    <div className="space-y-5 mt-4">{children}</div>
+  </details>;
 }
 
 function StatCard({ icon, label, value, sub, color, index = 0 }: {
