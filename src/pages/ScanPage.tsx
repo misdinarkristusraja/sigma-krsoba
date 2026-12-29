@@ -1,3 +1,5 @@
+import {usePreviewUX} from '../components/PreviewUX';
+import {singleCurrentSlot} from '../lib/previewUX';
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import jsQR from 'jsqr';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
@@ -61,7 +63,8 @@ export default function ScanPage() {
   const [result,    setResult]    = useState<any>(null);
   const [countdown, setCountdown] = useState(0);
   const [camError,  setCamError]  = useState('');
-  const [showManual,    setShowManual]    = useState(false);
+  const simple=usePreviewUX();
+  const [showManual, setShowManual]=useState(simple && !cardLink);
   const [manualNick,    setManualNick]    = useState('');
   const [manualLoading, setManualLoading] = useState(false);
   const [scanChoice, setScanChoice] = useState<{ name: string; options: { label: string; save: () => Promise<void> }[] } | null>(null);
@@ -393,7 +396,9 @@ export default function ScanPage() {
       return;
     }
     setOverride({...opts,events});
-    setOvEventId(''); setOvSlot(0);
+    const eligible=(allowed || []).filter((s:any)=>events.some(event=>event.id===s.event_id));
+    const current=simple ? singleCurrentSlot<{event_id:string;slot:number;starts_at:string}>(eligible,Date.now()) : undefined;
+    setOvEventId(current?.event_id || ''); setOvSlot(current?.slot || 0);
     setOvDatetime(localStr);
     setOvReason('');
     setOvCustom('');
@@ -445,9 +450,25 @@ export default function ScanPage() {
     }
 
     const { member, parsed, raw } = override;
+    let assignedId:string|undefined;
+    if(simple && overrideTab!=='substitusi'){
+      const [direct,swap]=await Promise.all([
+        supabase.from('assignments').select('id').eq('event_id',ovEventId).eq('slot_number',ovSlot).eq('user_id',member.id).maybeSingle(),
+        supabase.from('swap_requests').select('assignment_id,assignments!inner(event_id,slot_number)')
+          .eq('pengganti_id',member.id).eq('status','Replaced').eq('assignments.event_id',ovEventId).eq('assignments.slot_number',ovSlot).maybeSingle()
+      ]);
+      assignedId=direct.data?.id || swap.data?.assignment_id;
+      if(direct.error || swap.error || (!!assignedId !== (overrideTab==='manual'))){
+        setOvSubmitting(false);
+        toast.error(direct.error || swap.error ? 'Jadwal gagal diperiksa. Coba lagi.' : assignedId
+          ? 'Anggota sudah terjadwal. Pilih petugas sesuai jadwal.'
+          : 'Periksa jam misa. Jika membantu, pilih jenis kehadiran yang sesuai.');
+        return;
+      }
+    }
     const manual = raw.startsWith('manual:');
     const { data, error } = await supabase.rpc('record_duty', {
-      p_event:ovEventId, p_slot:ovSlot, p_member:member.id, p_time:timestamp,
+      p_assignment:assignedId || null, p_event:ovEventId, p_slot:ovSlot, p_member:member.id, p_time:timestamp,
       p_method:manual ? 'manual' : 'qr', p_reason:finalReason,
       p_card:manual ? null : parsed.myid || null,
       p_replaced:customReplacedId || (overrideTab === 'substitusi' ? ovReplacedUserId : null),
@@ -456,6 +477,7 @@ export default function ScanPage() {
     if (error) { toast.error('Gagal simpan: ' + error.message); return; }
 
     setOverride(null);
+    if(simple && manual)setShowManual(true);
     showResult({status:data.pending || data.duplicate ? 'warning' : 'success',
       message:member.nama_panggilan + ' · ' + (data.duplicate ? 'Sudah tercatat' : data.pending ? 'Menunggu pemeriksaan PIC' : 'Hadir'),
       member, scanType:'tugas', activeWindows:[event.nama_event + ' · Misa ' + ovSlot]});
@@ -503,18 +525,17 @@ export default function ScanPage() {
 
     const fakeParsed = { nickname: member.nickname, myid: member.myid, type: 'tugas', version: 'new' };
 
-    setShowManual(false);
     setManualNick('');
-    setManualLoading(false);
 
     // Ambil event kandidat terbaru
-    const { data: recentEvents } = await supabase
+    const { data: recentEvents, error:recentError } = await supabase
       .from('events')
       .select('id, nama_event, perayaan, tipe_event, tanggal_tugas, tanggal_latihan, jumlah_misa, draft_note')
       .not('is_draft', 'eq', true)
       .lte('tanggal_tugas', nextDate(jakartaDate(new Date()))).order('tanggal_tugas', { ascending: false }).limit(60);
 
-    openOverride({
+    if(recentError){setManualLoading(false);toast.error('Gagal memuat acara. Coba lagi.');return;}
+    await openOverride({
       member,
       parsed: fakeParsed,
       raw: `manual:${member.nickname}`,
@@ -522,12 +543,14 @@ export default function ScanPage() {
       events: recentEvents ?? [],
       reason: `Input manual oleh ${profile?.nama_panggilan} (tanpa kartu QR)`,
     });
+    setShowManual(false);setManualLoading(false);
   }
 
   function handleReset() {
     setResult(null); setOverride(null); setTrainingChoice(null); setScanChoice(null);
     setCountdown(0); if (returnRef.current) clearInterval(returnRef.current);
     if (streamRef.current) void startCamera();
+    else if(simple && override?.raw.startsWith('manual:'))setShowManual(true);
   }
 
   if (!canScan) return (
@@ -543,7 +566,7 @@ export default function ScanPage() {
 
   // ─── RENDER ─────────────────────────────────────────────────
   return (
-    <div className="min-h-screen bg-gray-950 flex flex-col">
+    <div className={simple?'flex flex-col max-w-2xl mx-auto gap-2':'min-h-screen bg-gray-950 flex flex-col'}>
       <Modal open={!!scanChoice} onClose={handleReset} title="Pilih presensi">
         <p className="mb-3 text-sm">Pilih presensi yang akan dicatat untuk {scanChoice?.name}.</p>
         <div className="space-y-2">
@@ -577,6 +600,14 @@ export default function ScanPage() {
           ))}
         </div>
       </Modal>
+      {simple ? <div className="flex items-center justify-between gap-2">
+        <h1 className="page-title">Presensi tugas</h1>
+        {!result && !override && !cardLink && !scanChoice && !trainingChoice &&
+          <button className="btn-outline min-h-11" disabled={scanProcessing||cameraStarting||manualLoading}
+            onClick={()=>{stopCamera();setShowManual(!showManual);}}>
+            {showManual?<><QrCode size={16}/> Gunakan QR</>:<><Keyboard size={16}/> Manual</>}
+          </button>}
+      </div> : <>
       <div className="flex items-center justify-between px-4 py-3 bg-black/50">
         <div className="flex items-center gap-2">
           <QrCode size={20} className="text-brand-400"/>
@@ -595,7 +626,7 @@ export default function ScanPage() {
         </div>
       </div>
 
-      <Link to="/scan-latihan" className="mx-auto mt-3 text-sm text-white underline">Presensi Latihan</Link>
+      <Link to="/scan-latihan" className="mx-auto mt-3 text-sm text-white underline">Presensi Latihan</Link></>}
 
       {cardLink && (
         <div className="mx-auto mt-4 w-full max-w-sm space-y-3 rounded-xl bg-gray-900 p-4 text-white">
@@ -610,40 +641,41 @@ export default function ScanPage() {
         </div>
       )}
 
-      <div className="flex-1 flex items-center justify-center relative p-4">
+      <div className={simple?'relative flex justify-center mt-3':'flex-1 flex items-center justify-center relative p-4'}>
 
         {/* Manual input form */}
         {showManual && !result && !override && (
-          <div className="bg-gray-900 rounded-2xl p-6 max-w-sm w-full">
+          <div className={simple?'card w-full':'bg-gray-900 rounded-2xl p-6 max-w-sm w-full'}>
+            {simple ? <label htmlFor="manual-member" className="block font-semibold mb-3">Nama pengguna anggota</label> :
             <div className="text-center mb-4">
               <div className="w-12 h-12 bg-gray-800 rounded-full flex items-center justify-center mx-auto mb-2">
                 <Keyboard size={22} className="text-brand-400"/>
               </div>
               <h3 className="text-white font-bold">Input Manual</h3>
               <p className="text-gray-400 text-xs mt-1">Untuk anggota yang tidak membawa kartu QR</p>
-            </div>
+            </div>}
             <form onSubmit={handleManualInput} className="space-y-3">
               <div>
-                <label className="text-gray-400 text-xs mb-1 block">Username / Nickname</label>
+                {!simple && <label className="text-gray-400 text-xs mb-1 block">Username / Nickname</label>}
                 <input
                   type="text"
-                  className="w-full bg-gray-800 text-white rounded-xl px-4 py-3 text-sm border border-gray-700 focus:border-brand-500 focus:outline-none placeholder-gray-500"
+                  id="manual-member" className={simple?'input min-h-11':'w-full bg-gray-800 text-white rounded-xl px-4 py-3 text-sm border border-gray-700 focus:border-brand-500 focus:outline-none placeholder-gray-500'}
                   placeholder="Contoh: rafa, satrio, beni..."
                   value={manualNick}
                   onChange={e => setManualNick(e.target.value.toLowerCase().trim())}
-                  autoFocus
+                  autoFocus={!simple}
                   autoCapitalize="none"
                   autoCorrect="off"
                 />
               </div>
               <button type="submit" disabled={manualLoading || !manualNick.trim()}
                 className="w-full py-3 bg-brand-800 hover:bg-brand-700 text-white rounded-xl text-sm font-semibold disabled:opacity-50 transition-colors flex items-center justify-center gap-2">
-                {manualLoading ? <><div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin"/> Mencari...</> : <><User size={15}/> Cari &amp; Scan Manual</>}
+                {manualLoading ? <><div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin"/> Mencari...</> : <><User size={15}/> {simple?'Cari anggota':'Cari & Scan Manual'}</>}
               </button>
-              <button type="button" onClick={() => setShowManual(false)}
+              {!simple && <button type="button" onClick={() => setShowManual(false)}
                 className="w-full py-2 text-gray-400 text-sm hover:text-white">
                 ← Kembali ke Kamera
-              </button>
+              </button>}
             </form>
           </div>
         )}
@@ -678,8 +710,8 @@ export default function ScanPage() {
                 <Shield size={20} className="text-yellow-400"/>
               </div>
               <div>
-                <h3 className="text-white font-bold text-base">Override Absensi</h3>
-                <p className="text-gray-400 text-xs">Dicatat sebagai anomali + audit log</p>
+                <h3 className="text-white font-bold text-base">{simple?'Catat kehadiran':'Override Absensi'}</h3>
+                <p className="text-gray-400 text-xs">Periksa identitas dan jam sebelum menyimpan.</p>
               </div>
             </div>
 
@@ -699,7 +731,19 @@ export default function ScanPage() {
               <p className="text-yellow-300 text-xs leading-relaxed">{override.reason}</p>
             </div>
 
-            <div className="space-y-3">
+            <fieldset disabled={ovSubmitting} className="space-y-3">
+              {simple ? <label className="block text-gray-200 text-sm">Misa dan jam tugas
+                <select className="w-full mt-1 bg-gray-800 rounded-xl p-3 text-white" value={ovEventId && ovSlot?ovEventId+'/'+ovSlot:''}
+                  onChange={e=>{
+                    const [id,n]=e.target.value.split('/');
+                    setOvEventId(id);setOvSlot(Number(n)||0);setOvReason('');setOvCustom('');setOvReplacedUserId(null);setOverrideTab('manual');
+                  }}>
+                  <option value="">Pilih jadwal PIC</option>
+                  {override.events.flatMap(ev=>massSlots(ev).filter(s=>ev.allowedSlots.includes(s.slot)).map(s=>
+                    <option key={ev.id+'/'+s.slot} value={ev.id+'/'+s.slot} disabled={!s.jam}>{s.tanggal} · {s.jam} WIB · Misa {s.slot} · {ev.perayaan||ev.nama_event}</option>))}
+                </select>
+                {overrideEvent && <span className="block text-amber-300 mt-2">{overrideEvent.perayaan||overrideEvent.nama_event} · Misa {ovSlot}</span>}
+              </label> : <>
               {/* Pilih Event */}
               <div>
                 <label className="text-gray-400 text-xs mb-1 block">
@@ -729,6 +773,7 @@ export default function ScanPage() {
                   {s.tanggal} · {s.jam || 'Periksa jadwal'} WIB · Misa {s.slot}
                 </option>)}
               </select>
+              </>}
               {/* Waktu scan (bisa diubah ke waktu asli) */}
               <div>
                 <label className="text-gray-400 text-xs mb-1 flex items-center gap-1">
@@ -743,6 +788,36 @@ export default function ScanPage() {
                 />
               </div>
 
+              {simple ? <>
+                <label className="block text-gray-200 text-sm">Jenis kehadiran
+                  <select className="mt-1 w-full bg-gray-800 text-white rounded-xl p-3" value={overrideTab} onChange={e=>{
+                    const mode=e.target.value as typeof overrideTab;
+                    setOverrideTab(mode);setOvReplacedUserId(null);setOvCustom('');
+                    setOvReason(mode==='walkin'?'Tugas tambahan sukarela':'');
+                  }}>
+                    <option value="manual">Petugas sesuai jadwal</option>
+                    <option value="substitusi">Gantikan petugas</option>
+                    <option value="walkin">Bantu tanpa menggantikan</option>
+                  </select>
+                </label>
+                {overrideTab==='substitusi' && <label className="block text-sm text-gray-200">Petugas yang diganti
+                  <select className="mt-1 w-full bg-gray-800 text-white rounded-xl p-3" value={ovReplacedUserId||''} disabled={!ovSlot}
+                    onChange={e=>{
+                      const person=unscannedMembers.find(m=>m.id===e.target.value);
+                      setOvReplacedUserId(person?.id||null);setOvReason(person?'Menggantikan '+person.nama_panggilan:'');
+                    }}>
+                    <option value="">Pilih petugas asal</option>
+                    {unscannedMembers.filter(m=>m.id!==override.member.id).map(m=><option key={m.id} value={m.id}>{m.nama_panggilan} · {m.lingkungan}</option>)}
+                  </select></label>}
+                {overrideTab==='manual' ? <label className="block text-sm text-gray-200">Alasan pencatatan
+                  <select className="mt-1 w-full bg-gray-800 text-white rounded-xl p-3" value={ovReason} onChange={e=>setOvReason(e.target.value)}>
+                    <option value="">Pilih alasan</option>
+                    <option>Tidak membawa kartu</option>
+                    {OVERRIDE_PRESETS.slice(2).map(p=><option key={p}>{p}</option>)}
+                  </select>
+                  {ovReason==='Lainnya...' && <input aria-label="Alasan lain" className="input mt-2" value={ovCustom} onChange={e=>setOvCustom(e.target.value)}/>}
+                </label> : <p className="text-sm text-amber-300">PIC akan memeriksa kehadiran ini.</p>}
+              </> : <>
               {/* Smart 2-Mode Mode Switcher */}
               <div>
                 <label className="text-gray-400 text-xs mb-1 block">Mode Override &amp; Walk-In Presensi</label>
@@ -873,21 +948,22 @@ export default function ScanPage() {
                   )}
                 </div>
               )}
-            </div>
+              </>}
+            </fieldset>
 
             {/* Actions */}
             <div className="mt-4 space-y-2">
               <button
                 onClick={() => doOverride()}
-                disabled={ovSubmitting || !ovEventId || !ovSlot || !ovReason || (ovReason === 'Lainnya...' && !ovCustom.trim())}
+                disabled={ovSubmitting || (simple && overrideTab==='substitusi' && !ovReplacedUserId) || !ovEventId || !ovSlot || !ovReason || (ovReason === 'Lainnya...' && !ovCustom.trim())}
                 className="w-full py-3 bg-brand-800 hover:bg-brand-700 disabled:opacity-40 text-white rounded-xl text-sm font-semibold transition-colors flex items-center justify-center gap-2"
               >
                 {ovSubmitting
                   ? <><div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin"/> Menyimpan...</>
-                  : <><Shield size={15}/> Konfirmasi Override</>
+                  : <><Shield size={15}/> {simple?'Simpan kehadiran':'Konfirmasi Override'}</>
                 }
               </button>
-              <button onClick={handleReset} className="w-full py-2 text-gray-400 text-sm hover:text-white transition-colors">
+              <button disabled={ovSubmitting} onClick={handleReset} className="w-full py-2 text-gray-400 text-sm hover:text-white transition-colors">
                 Batal
               </button>
             </div>
