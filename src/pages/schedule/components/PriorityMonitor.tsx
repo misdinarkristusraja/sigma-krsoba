@@ -28,7 +28,7 @@ export function PriorityMonitor({ data, loading, onRefresh }: PriorityMonitorPro
                   <th>Anggota</th>
                   <th>Lingkungan</th>
                   <th>Jadwal terakhir</th>
-                  <th>Tugas bulan ini</th>
+                  <th>Draf bulan ini</th><th>Terbit bulan ini</th>
                 </tr>
               </thead>
               <tbody>
@@ -36,11 +36,12 @@ export function PriorityMonitor({ data, loading, onRefresh }: PriorityMonitorPro
                   <tr key={member.id}>
                     <td>
                       <div className="font-medium">{member.nama_panggilan}</div>
+                      {member.role==='Pengurus' && <div className="text-xs text-gray-500">Pengurus</div>}
                       {member.junior && <div className="text-xs text-gray-500">Misdinar baru</div>}
                     </td>
                     <td>{member.lingkungan || '—'}</td>
                     <td>{member.lastDate ? formatDate(member.lastDate, 'dd MMM yyyy') : 'Belum ada'}</td>
-                    <td>{member.countThisMonth}</td>
+                    <td>{member.draftCount}</td><td>{member.countThisMonth}</td>
                   </tr>
                 ))}
               </tbody>

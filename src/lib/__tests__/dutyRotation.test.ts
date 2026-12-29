@@ -3,7 +3,7 @@ import { allocateDuties, isJunior, loadDutyRotation } from '../dutyRotation';
 
 it('loads an active Pengurus as a candidate without admitting suspended or inactive accounts', async () => {
   const accounts = [
-    { id: 'pengurus', role: 'Pengurus', status: 'Active', is_suspended: false, created_at: '2020-01-01T00:00:00Z' },
+    { id: 'pengurus', role: 'Pengurus', status: 'Active', status_jadwal:'Siap_Bertugas', is_suspended: false, created_at: '2020-01-01T00:00:00Z' },
     { id: 'suspended', role: 'Pengurus', status: 'Active', is_suspended: true },
     { id: 'inactive', role: 'Pengurus', status: 'Pending', is_suspended: false },
     { id: 'admin', role: 'Administrator', status: 'Active', is_suspended: false },

@@ -26,6 +26,8 @@ export interface MonitorStats {
     nama_panggilan: string;
     lingkungan?: string;
     junior: boolean;
+    role?:string;
+    draftCount:number;
     lastDate: string | null;
     countThisMonth: number;
   }[];
@@ -136,7 +138,12 @@ export function useAutoAssign(year: number, month: number, onDone: () => void) {
         .in('tipe_event', ['Mingguan', 'Jumper', 'Sabtu_Imam', 'Misa_Khusus']);
       if (error) throw error;
       const byMember = new Map<string, string[]>();
-      for (const { user_id, date } of bookings) {
+      const drafts=new Map<string,number>();
+      for (const { user_id, date, draft } of bookings) {
+        if(draft){
+          if(date.startsWith(monthPrefix))drafts.set(user_id,(drafts.get(user_id)||0)+1);
+          continue;
+        }
         if (date < periodStart(monthPrefix + '-01')) continue;
         const dates = byMember.get(user_id) || [];
         dates.push(date);
@@ -159,7 +166,8 @@ export function useAutoAssign(year: number, month: number, onDone: () => void) {
           return {
             ...member,
             nama_panggilan: member.nama_panggilan || '',
-            junior: isJunior(member.created_at, today),
+            junior: member.role==='Misdinar_Aktif' && isJunior(member.created_at, monthPrefix+'-01'),
+            draftCount:drafts.get(member.id) || 0,
             lastDate: dates.filter(date => date < today).sort().pop() || null,
             countThisMonth: dates.filter(date => date.startsWith(monthPrefix)).length,
           };

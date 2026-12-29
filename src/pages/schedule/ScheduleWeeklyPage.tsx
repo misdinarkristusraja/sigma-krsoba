@@ -483,7 +483,7 @@ export default function ScheduleWeeklyPage() {
                         <span className="text-xs font-medium text-gray-600 bg-white/80 px-1 rounded">pilih</span>
                       </label>
                     )}
-                    <EventCard ev={ev} vigili={vigili} picOptions={picOptions}
+                    <EventCard ev={ev} reload={loadEvents} vigili={vigili} picOptions={picOptions}
                       onEdit={setEditEvent} onDelete={setDeleteConf}
                       onPublish={publishEvent} onUnpublish={unpublishEvent}
                     />

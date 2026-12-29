@@ -1,3 +1,4 @@
+import {DraftVacancies} from './DraftVacancies';
 import {usePreviewUX} from '@/components/PreviewUX';
 import React from 'react';
 import { Link } from 'react-router-dom';
@@ -9,6 +10,7 @@ import { ExportToolbar } from './ExportToolbar';
 import { trainingSessions } from '@/lib/trainingSessions';
 
 interface EventCardProps {
+  reload?:()=>void;
   ev: any;
   vigili?: any | null;
   picOptions: any[];
@@ -75,7 +77,7 @@ function VigiliSection({ vigili, picOptions, onEdit, onDelete, onPublish, onUnpu
   );
 }
 
-export function EventCard({ ev, vigili, picOptions, onEdit, onDelete, onPublish, onUnpublish }: EventCardProps) {
+export function EventCard({ ev, reload, vigili, picOptions, onEdit, onDelete, onPublish, onUnpublish }: EventCardProps) {
   const simple=usePreviewUX();
   const lc = getLiturgyClass(ev.warna_liturgi);
   const review = needsWeeklySlotReview(ev);
@@ -145,6 +147,8 @@ export function EventCard({ ev, vigili, picOptions, onEdit, onDelete, onPublish,
         Tanggal atau jam misa belum pasti. Buka Edit dan periksa setiap misa sebelum membagikan jadwal.
       </p>}
       <AssignmentMatrix ev={ev} />
+      {simple && reload && ev.is_draft && !review && ev.tipe_event==='Mingguan' &&
+        <DraftVacancies id={ev.id} reload={reload}/>}
 
       {/* Pelatih piket */}
       {pelatihNicks.length > 0 && (
