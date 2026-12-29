@@ -1,3 +1,4 @@
+import {usePreviewUX} from '../components/PreviewUX';
 import DutyRoster from './DutyRoster';
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -154,6 +155,7 @@ function EventEditor({ event, organizer, reload }: { event: Event; organizer: bo
 }
 
 export default function MajorMassPicPage() {
+  const simple=usePreviewUX();
   const [work, setWork] = useState<Work>();
   const [error, setError] = useState('');
   const [params, setParams] = useSearchParams();
@@ -168,7 +170,7 @@ export default function MajorMassPicPage() {
   const event = work?.events.find(item => item.id === selected);
   return <div className="space-y-4">
     <h1 className="page-title">Dashboard PIC Misa Besar</h1>
-    {!!work?.events.length && <DutyRoster revision={0}/> }
+    {!simple && !!work?.events.length && <DutyRoster revision={0}/> }
     {error && <p role="alert">{error} <button className="btn-secondary" onClick={() => void load()}>Muat ulang</button></p>}
     {!work && !error && <p>Memuat jadwal…</p>}
     {work && !work.events.length && <p>Belum ada perayaan yang dapat Anda kelola.</p>}
@@ -178,6 +180,7 @@ export default function MajorMassPicPage() {
         {work.events.map(item => <option key={item.id} value={item.id}>{item.date} · {item.name}{item.draft ? ' (Draft)' : ''}</option>)}
       </select>
     </label>}
+    {simple && event && !event.draft && <DutyRoster key={event.id} revision={0} eventId={event.id}/>}
     {event && <EventEditor key={event.id + ':' + event.version} event={event} organizer={work!.organizer} reload={load} />}
   </div>;
 }

@@ -1,3 +1,4 @@
+import {usePreviewUX} from '../components/PreviewUX';
 import DutyRoster from './DutyRoster';
 import React, { useState, useEffect, useCallback } from 'react';
 import { supabase as supabaseTyped } from '../lib/supabase';
@@ -17,6 +18,8 @@ const SCAN_TYPE_LABELS: Record<string, { label: string; color: string }> = {
 
 export default function ScanRecordsPage() {
   const { profile, isPengurus } = useAuth();
+  const simple=usePreviewUX();
+  const [scope,setScope]=useState('');
   const [records,  setRecords]  = useState<any[]>([]);
   const [loading,  setLoading]  = useState(true);
   const [search,   setSearch]   = useState('');
@@ -37,7 +40,7 @@ export default function ScanRecordsPage() {
       let q = supabase
         .from('scan_records')
         .select(`
-          id, input_method, duty_slot, scan_type, is_walk_in, walkin_reason, timestamp,
+          id, event_id, input_method, duty_slot, scan_type, is_walk_in, walkin_reason, timestamp,
           qr_version, is_anomaly, anomaly_reason, anomaly_review_status,
           user:user_id(nickname, nama_panggilan, lingkungan, wilayah),
           scanner:scanner_user_id(nickname, nama_panggilan),
@@ -76,7 +79,9 @@ export default function ScanRecordsPage() {
 
   useEffect(() => { loadRecords(); }, [loadRecords]);
 
+  useEffect(()=>{setPage(0);},[scope]);
   const filtered = records.filter(r =>
+    (!simple || !scope || r.event_id+'/'+r.duty_slot===scope) &&
     (!filter.mass || r.event?.tipe_event===filter.mass) && (!search || [
       r.user?.nickname, r.user?.nama_panggilan, r.user?.lingkungan,
       r.user?.wilayah, r.scanner?.nickname, r.event?.perayaan, r.event?.nama_event, r.input_method, r.event?.tipe_event, r.duty_slot && "misa "+r.duty_slot
@@ -133,9 +138,10 @@ export default function ScanRecordsPage() {
 
   return (
     <div className="space-y-5">
+      {simple && <DutyRoster revision={revision} onScope={setScope}/>}
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div>
-          <h1 className="page-title">Riwayat Scan</h1>
+          <h1 className="page-title">{simple?(scope?'Riwayat jam terpilih':'Riwayat presensi'):'Riwayat Scan'}</h1>
           <p className="page-subtitle">{failed?'Riwayat tidak tersedia':total.toLocaleString('id')+' catatan'}{anomalyCount > 0 && ` · ${anomalyCount} anomali menunggu pemeriksaan`}</p>
         </div>
         <div className="flex gap-2">
@@ -144,7 +150,7 @@ export default function ScanRecordsPage() {
         </div>
       </div>
 
-      <DutyRoster revision={revision} />
+      {!simple && <DutyRoster revision={revision} />}
       {/* Anomali alert */}
       {anomalyCount > 0 && (
         <div className="bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800/60 rounded-xl p-3 flex items-center gap-2">
@@ -157,7 +163,8 @@ export default function ScanRecordsPage() {
         </div>
       )}
 
-      {/* Filter bar */}
+      <details open={simple?undefined:true}>
+      <summary className={simple?'cursor-pointer py-3 font-semibold text-sm':'hidden'}>Cari dan saring riwayat {Object.values(filter).some(Boolean)||search?'· filter aktif':''}</summary>
       <div className="flex gap-3 flex-wrap">
         <div className="relative flex-1 min-w-48">
           <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 dark:text-slate-500" />
@@ -185,12 +192,13 @@ export default function ScanRecordsPage() {
             <option value="">{k==='method'?'Semua metode':k==='mass'?'Semua jenis misa':'Semua jam'}</option>
             {values.map(v=><option value={v} key={v}>{k==='slot'?'Misa '+v:v.replace('_',' ')}</option>)}
           </select>)}
-        {Object.values(filter).some(Boolean) && (
-          <button onClick={() => { setFilter({ scan_type: '', anomaly: '', date: '',method:'',slot:'',mass:'' }); setPage(0); }}
+        {(search || Object.values(filter).some(Boolean)) && (
+          <button onClick={() => { setFilter({ scan_type: '', anomaly: '', date: '',method:'',slot:'',mass:'' }); setSearch('');setPage(0); }}
             className="btn-ghost text-xs text-gray-400 dark:text-slate-400">Reset filter</button>
         )}
       </div>
 
+      </details>
       {/* Table */}
       <div className="card overflow-hidden p-0">
         <div className="overflow-x-auto">
