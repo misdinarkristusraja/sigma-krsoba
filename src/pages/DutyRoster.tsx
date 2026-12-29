@@ -10,30 +10,32 @@ const labels = { present:'Hadir', absent:'Absen terkonfirmasi', excused:'Izin', 
 type Person = { id:string; name:string; ordinal:number; state:keyof typeof labels };
 
 export default function DutyRoster({ revision }: { revision:number }) {
-  const [slots,setSlots] = useState<Slot[]>([]);
+  const [directory,setDirectory] = useState<{revision:number; slots:Slot[]|null}>();
+  const ready=directory?.revision===revision;
+  const slots=ready ? directory?.slots ?? [] : [];
   const [key,setKey] = useState('');
-  const [list,setList] = useState<Person[]>([]);
+  const [result,setResult] = useState<{slot:Slot;version:number;people:Person[]|null}>();
   const [busy,setBusy] = useState(false);
   const [suggestions,setSuggestions]=useState<ReturnType<typeof parseReplacements>|null>(null);
   const [version,setVersion] = useState(0);
   const slot = slots.find(s => s.event_id + '/' + s.slot === key);
+  const current=result && result.slot===slot && result.version===version ? result : undefined;
+  const list=current?.people ?? [];
   useEffect(() => {
     let live = true;
     db.rpc('pic_slots').then(({ data,error }:any) => {
       if (!live) return;
-      if (error) toast.error(error.message);
-      setSlots(data || []);
+      setDirectory({revision,slots:error ? null : data});
     });
     return () => { live=false; };
   }, [revision]);
   useEffect(() => {
-    setList([]);
+    setResult(undefined);
     if (!slot) return;
     let live = true;
     db.rpc('duty_roster',{p_event:slot.event_id,p_slot:slot.slot}).then(({data,error}:any) => {
       if (!live) return;
-      if (error) toast.error(error.message);
-      setList(data || []);
+      setResult({slot,version,people:error ? null : data});
     });
     return () => { live=false; };
   }, [slot,version]);
@@ -50,12 +52,17 @@ export default function DutyRoster({ revision }: { revision:number }) {
   }
   return <section className="card space-y-3">
     <h2 className="font-semibold">Pemeriksaan PIC per jam misa</h2>
-    {!slots.length && <p className="text-sm">Belum ada jam misa terbit yang terhubung ke akun ini. Minta administrator memeriksa pilihan PIC dan waktu misa.</p>}
-    <select className="input" aria-label="Jadwal PIC"  value={key} disabled={busy} onChange={e=>{setSuggestions(null);setKey(e.target.value);}}>
+    {!ready && <p role="status">Memuat jadwal PIC…</p>}
+    {ready && !directory?.slots && <p role="alert">Gagal memuat jadwal PIC. Muat ulang halaman.</p>}
+    {ready && directory?.slots && !slots.length && <p className="text-sm">Belum ada jam misa terbit yang terhubung ke akun ini. Minta administrator memeriksa pilihan PIC dan waktu misa.</p>}
+    <select className="input" aria-label="Jadwal PIC"  value={slot ? key : ''} disabled={busy || !slots.length} onChange={e=>{setSuggestions(null);setKey(e.target.value);}}>
       <option value="">Pilih jadwal PIC</option>
       {slots.map(s=><option key={s.event_id+'/'+s.slot} value={s.event_id+'/'+s.slot}>{formatWIB(s.starts_at,'dd MMM yyyy HH:mm')} WIB · {s.name} · Misa {s.slot}</option>)}
     </select>
-    {slot && <p className="text-sm">Hadir {list.filter(p=>p.state==='present').length} dari {list.length} posisi. Periksa setiap posisi sebelum penutupan pukul 23.59 WIB. Catat kehadiran di halaman Scan.</p>}
+    {slot && !current && <p role="status">Memuat daftar petugas…</p>}
+    {slot && current && !current.people && <p role="alert">Daftar gagal dimuat. <button onClick={()=>setVersion(v=>v+1)}>Coba lagi</button></p>}
+    {slot && current?.people && !list.length && <p>Belum ada petugas pada jam ini.</p>}
+    {slot && list.length>0 && <p className="text-sm">Hadir {list.filter(p=>p.state==='present').length} dari {list.length} posisi. Periksa setiap posisi sebelum penutupan pukul 23.59 WIB. Catat kehadiran di halaman Scan.</p>}
     {slot && list.length>0 && <details key={key} className="rounded-lg border p-3">
       <summary className="cursor-pointer font-semibold">Periksa daftar pengganti</summary>
       <p className="text-sm my-2">Tempel daftar untuk tanggal yang dipilih. Periksa tanggal dan identitas secara manual. Usulan tidak mengubah jadwal atau presensi.</p>
