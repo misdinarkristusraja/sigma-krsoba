@@ -19,6 +19,7 @@ const SCAN_TYPE_LABELS: Record<string, { label: string; color: string }> = {
 export default function ScanRecordsPage() {
   const { profile, isPengurus } = useAuth();
   const simple=usePreviewUX();
+  const [advanced,setAdvanced]=useState(false);
   const [scope,setScope]=useState('');
   const [records,  setRecords]  = useState<any[]>([]);
   const [loading,  setLoading]  = useState(true);
@@ -163,23 +164,23 @@ export default function ScanRecordsPage() {
         </div>
       )}
 
-      <details open={simple?undefined:true}>
-      <summary className={simple?'cursor-pointer py-3 font-semibold text-sm':'hidden'}>Cari dan saring riwayat {Object.values(filter).some(Boolean)||search?'· filter aktif':''}</summary>
       <div className="flex gap-3 flex-wrap">
         <div className="relative flex-1 min-w-48">
           <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 dark:text-slate-500" />
           <input className="input pl-9" placeholder="Cari nama, lingkungan, event..."
             value={search} onChange={e => {setSearch(e.target.value);setPage(0);}} />
         </div>
-        <input type="date" className="input w-auto"
+        {simple && <button className="btn-outline gap-2" aria-expanded={advanced} onClick={()=>setAdvanced(!advanced)}><Filter size={15}/>Filter{Object.values(filter).some(Boolean)?' aktif':''}</button>}
+        {(!simple || advanced) && <>
+        <input type="date" aria-label="Tanggal" className="input w-auto"
           value={filter.date}
           onChange={e => { setFilter(f => ({...f, date: e.target.value})); setPage(0); }} />
-        <select className="input w-auto" value={filter.scan_type}
+        <select aria-label="Jenis presensi" className="input w-auto" value={filter.scan_type}
           onChange={e => { setFilter(f => ({...f, scan_type: e.target.value})); setPage(0); }}>
           <option value="">Semua Tipe</option>
           {Object.entries(SCAN_TYPE_LABELS).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
         </select>
-        <select className="input w-auto" value={filter.anomaly}
+        <select aria-label="Status anomali" className="input w-auto" value={filter.anomaly}
           onChange={e => { setFilter(f => ({...f, anomaly: e.target.value})); setPage(0); }}>
           <option value="">Semua</option>
           <option value="pending">Perlu diperiksa</option><option value="yes">Semua anomali</option>
@@ -192,13 +193,14 @@ export default function ScanRecordsPage() {
             <option value="">{k==='method'?'Semua metode':k==='mass'?'Semua jenis misa':'Semua jam'}</option>
             {values.map(v=><option value={v} key={v}>{k==='slot'?'Misa '+v:v.replace('_',' ')}</option>)}
           </select>)}
+        </>}
         {(search || Object.values(filter).some(Boolean)) && (
           <button onClick={() => { setFilter({ scan_type: '', anomaly: '', date: '',method:'',slot:'',mass:'' }); setSearch('');setPage(0); }}
             className="btn-ghost text-xs text-gray-400 dark:text-slate-400">Reset filter</button>
         )}
       </div>
 
-      </details>
+
       {/* Table */}
       <div className="card overflow-hidden p-0">
         <div className="overflow-x-auto">

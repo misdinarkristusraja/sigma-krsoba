@@ -1,3 +1,4 @@
+import {usePreviewUX} from '@/components/PreviewUX';
 import React from 'react';
 import { Link } from 'react-router-dom';
 import { needsWeeklySlotReview } from '@/lib/swapUtils';
@@ -25,6 +26,7 @@ function VigiliSection({ vigili, picOptions, onEdit, onDelete, onPublish, onUnpu
   onPublish: (ev: any) => void;
   onUnpublish: (ev: any) => void;
 }) {
+  const simple=usePreviewUX();
   const va   = vigili.assignments || [];
   const vPics = getPicsForSlot(vigili.event_pics, 1);
   const vPicA = vPics[0]?.nama || null;
@@ -39,11 +41,11 @@ function VigiliSection({ vigili, picOptions, onEdit, onDelete, onPublish, onUnpu
         <div className="flex items-center gap-2 flex-wrap">
           <span className="badge badge-purple text-xs">Vigili H-1</span>
           {vigili.is_draft
-            ? <span className="badge-yellow text-xs gap-1 flex items-center"><FileEdit size={10}/>Draft</span>
-            : <span className="badge-green text-xs gap-1 flex items-center"><Globe size={10}/>Published</span>
+            ? <span className="badge-yellow text-xs gap-1 flex items-center"><FileEdit size={10}/>{simple?"Draf":"Draft"}</span>
+            : <span className="badge-green text-xs gap-1 flex items-center"><Globe size={10}/>{simple?"Terbit":"Published"}</span>
           }
         </div>
-        <div className="flex gap-1">
+        {simple ? <ScheduleActions ev={vigili} picOptions={picOptions} onEdit={onEdit} onDelete={onDelete} onPublish={onPublish} onUnpublish={onUnpublish}/> : <div className="flex gap-1">
           <button onClick={() => onEdit({ ...vigili })} className="btn-outline btn-sm gap-1 text-xs py-1"><Edit2 size={11}/> Edit</button>
           {vigili.is_draft
             ? <button onClick={() => onPublish(vigili)} className="btn-primary btn-sm text-xs py-1"><Globe size={11}/> Publish</button>
@@ -51,7 +53,7 @@ function VigiliSection({ vigili, picOptions, onEdit, onDelete, onPublish, onUnpu
           }
           <ExportToolbar ev={vigili} picOptions={picOptions} />
           <button onClick={() => onDelete(vigili)} className="btn-ghost p-1 text-red-400 hover:bg-red-50"><Trash2 size={13}/></button>
-        </div>
+        </div>}
       </div>
       <p className="text-xs font-semibold text-purple-800 mb-0.5">Misa Vigili — {vTgl} · Jam {vJam}</p>
       {(vPicA || vPicB) && (
@@ -74,6 +76,7 @@ function VigiliSection({ vigili, picOptions, onEdit, onDelete, onPublish, onUnpu
 }
 
 export function EventCard({ ev, vigili, picOptions, onEdit, onDelete, onPublish, onUnpublish }: EventCardProps) {
+  const simple=usePreviewUX();
   const lc = getLiturgyClass(ev.warna_liturgi);
   const review = needsWeeklySlotReview(ev);
 
@@ -96,7 +99,7 @@ export function EventCard({ ev, vigili, picOptions, onEdit, onDelete, onPublish,
       )}
 
       {/* Card header */}
-      <div className="flex items-start justify-between gap-3 mb-4">
+      <div className={simple?"flex flex-wrap items-start justify-between gap-3 mb-4":"flex items-start justify-between gap-3 mb-4"}>
         <div className="flex items-center gap-3 flex-wrap">
           <div className={`w-3 h-3 rounded-full flex-shrink-0 ${lc.dot}`}/>
           <div>
@@ -107,13 +110,13 @@ export function EventCard({ ev, vigili, picOptions, onEdit, onDelete, onPublish,
             </p>)}
           </div>
           {ev.is_draft
-            ? <span className="badge-yellow text-xs flex items-center gap-1"><FileEdit size={10}/>Draft</span>
-            : <span className="badge-green text-xs flex items-center gap-1"><Globe size={10}/>Published</span>
+            ? <span className="badge-yellow text-xs flex items-center gap-1"><FileEdit size={10}/>{simple?"Draf":"Draft"}</span>
+            : <span className="badge-green text-xs flex items-center gap-1"><Globe size={10}/>{simple?"Terbit":"Published"}</span>
           }
           {ev.is_misa_besar && <span className="badge badge-purple text-xs">Misa Besar</span>}
         </div>
 
-        <div className="flex gap-1 flex-shrink-0 flex-wrap justify-end">
+        {simple ? <ScheduleActions ev={ev} picOptions={picOptions} onEdit={onEdit} onDelete={onDelete} onPublish={onPublish} onUnpublish={onUnpublish}/> : <div className="flex gap-1 flex-shrink-0 flex-wrap justify-end">
           {ev.major_mass_series_id ? (
             <Link className="btn-outline btn-sm" to={'/pic-misa-besar?event=' + ev.id}>Kelola di Dashboard PIC</Link>
           ) : <>
@@ -134,7 +137,7 @@ export function EventCard({ ev, vigili, picOptions, onEdit, onDelete, onPublish,
           <button onClick={() => onDelete(ev)} className="btn-ghost p-1 text-red-400 hover:bg-red-50">
             <Trash2 size={13}/>
           </button>}
-        </div>
+        </div>}
       </div>
 
       {/* Assignments grid */}
@@ -163,4 +166,25 @@ export function EventCard({ ev, vigili, picOptions, onEdit, onDelete, onPublish,
       )}
     </div>
   );
+}
+
+function ScheduleActions({ev,picOptions,onEdit,onDelete,onPublish,onUnpublish}:EventCardProps) {
+  const [more,setMore]=React.useState(false);
+  const series=!!ev.major_mass_series_id;
+  const review=needsWeeklySlotReview(ev);
+  return <div className="flex flex-wrap justify-end gap-2 items-center">
+    {series ? <Link className="btn-outline btn-sm" to={'/pic-misa-besar?event='+ev.id}>Dashboard PIC</Link>
+      : <button className="btn-outline btn-sm" onClick={()=>onEdit({...ev})}>{ev.is_draft?'Edit draf':'Edit jadwal'}</button>}
+    {(!series || !review) && <button className="btn-ghost btn-sm" aria-expanded={more} onClick={()=>setMore(!more)}>
+      {more?'Tutup':series?'Bagikan':ev.is_draft && !review?'Terbitkan atau bagikan':'Opsi jadwal'}
+    </button>}
+    {more && <div className="w-full flex flex-wrap items-center gap-2 border-t border-slate-200 dark:border-slate-700 pt-3">
+      {!series && <button className={ev.is_draft?'btn-primary':'btn-outline'} onClick={()=>{
+        if(ev.is_draft)onPublish(ev);else onUnpublish(ev);
+        setMore(false);
+      }}>{ev.is_draft?'Terbitkan':'Kembalikan ke draf'}</button>}
+      {!review && <ExportToolbar size="md" ev={ev} picOptions={picOptions}/>}
+      {!series && <button className="btn-ghost text-red-600 dark:text-red-400 ml-auto" onClick={()=>onDelete(ev)}>Hapus</button>}
+    </div>}
+  </div>;
 }

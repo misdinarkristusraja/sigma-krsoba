@@ -133,6 +133,8 @@ export default function Layout() {
   const navigate  = useNavigate();
   const location  = useLocation();
   const simple=usePreviewUX();
+  const scheduleLabels:Record<string,string>={'/jadwal-saya':'Saya','/jadwal-misa':'Semua misa','/jadwal-harian':'Harian','/tukar-jadwal':'Tukar'};
+  const scheduleView=simple && !!scheduleLabels[location.pathname];
   const attendance=['/scan','/scan-qr','/scan-latihan','/scan-records','/riwayat-scan','/presensi','/absensi'].includes(location.pathname);
 
   const [open,       setOpen]      = useState(false);
@@ -246,10 +248,11 @@ export default function Layout() {
 
         {/* Grouped nav items */}
         {NAV_GROUPS.map(group => {
-          const visibleItems = group.items.filter(canSeeItem);
+          const compact=simple && group.key==='jadwal';
+          const visibleItems = group.items.filter(canSeeItem).filter(item=>!compact || !scheduleLabels[item.path] || item.path==='/jadwal-saya');
           if (!visibleItems.length) return null;
 
-          const isGroupActive = visibleItems.some(i => location.pathname === i.path);
+          const isGroupActive = (compact && scheduleView) || visibleItems.some(i => location.pathname === i.path);
           const isOpen = openGroups.has(group.key);
 
           return (
@@ -280,10 +283,10 @@ export default function Layout() {
                   {visibleItems.map(item => (
                     <NavLink key={item.path} to={item.path} onClick={() => setOpen(false)}
                       className={({ isActive }) =>
-                        cn('nav-item py-1.5', isActive ? 'nav-item-active' : 'nav-item-inactive text-brand-100/80')
+                        cn('nav-item py-1.5', (isActive || (scheduleView && item.path==='/jadwal-saya')) ? 'nav-item-active' : 'nav-item-inactive text-brand-100/80')
                       }>
                       <item.icon size={15}/>
-                      <span className="text-sm">{item.label}</span>
+                      <span className="text-sm">{compact && item.path==='/jadwal-saya' ? 'Lihat jadwal' : compact && item.path==='/jadwal-mingguan' ? 'Kelola jadwal' : item.label}</span>
                     </NavLink>
                   ))}
                 </div>
@@ -376,8 +379,12 @@ export default function Layout() {
                 transition={{ duration: 0.22, ease: [0.4, 0, 0.2, 1] }}
               >
                 {simple && attendance && role && ['Administrator','Pengurus','Pelatih','Pendamping'].includes(role) && <AttendanceNav/>}
+                {scheduleView && <nav aria-label="Lihat jadwal" className="mb-5 flex border-b border-slate-200 dark:border-slate-700">
+                  {Object.entries(scheduleLabels).map(([path,title])=><NavLink key={path} to={path}
+                    className={({isActive})=>'flex-1 text-center text-sm py-3 border-b-2 '+(isActive?'border-brand-800 text-brand-800 dark:border-amber-400 dark:text-amber-400 font-semibold':'border-transparent text-slate-600 dark:text-slate-300')}>{title}</NavLink>)}
+                </nav>}
                 <Outlet/>
-                {simple && (attendance || ['/dashboard','/pic-misa-besar'].includes(location.pathname)) && <ClassicLink/>}
+                {simple && (attendance || scheduleView || ['/dashboard','/jadwal-mingguan','/pic-misa-besar'].includes(location.pathname)) && <ClassicLink/>}
               </motion.div>
             </AnimatePresence>
           </div>

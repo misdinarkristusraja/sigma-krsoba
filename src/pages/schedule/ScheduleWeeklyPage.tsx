@@ -1,3 +1,5 @@
+import {ActionPanel} from '@/components/ActionPanel';
+import {usePreviewUX} from '@/components/PreviewUX';
 import React, { useState, useEffect, useCallback } from 'react';
 import { supabase as supabaseTyped } from '@/lib/supabase';
 const supabase = supabaseTyped as any;
@@ -20,6 +22,8 @@ import { massSlots, needsWeeklySlotReview, slotLabel, serializeMassSlots } from 
 import { Link } from 'react-router-dom';
 
 export default function ScheduleWeeklyPage() {
+  const simple=usePreviewUX();
+  const [creating,setCreating]=useState(false);
   const { isAdmin } = useAuth();
   const { events, month, setMonth, year, setYear, loading, loadEvents } = useWeeklySchedule();
   const { generating, generate, monitorData, monitorLoad, loadMonitor } = useAutoAssign(year, month, loadEvents);
@@ -336,6 +340,7 @@ export default function ScheduleWeeklyPage() {
   );
   const mainEvents = events.filter((e: any) => !vigiliEvents.includes(e));
 
+  const period=new Date(year,month-1,1).toLocaleString('id-ID',{month:'long',year:'numeric'});
   const draftCount = events.filter((e: any) => e.is_draft).length;
   const pubCount   = events.filter((e: any) => !e.is_draft).length;
 
@@ -351,11 +356,24 @@ export default function ScheduleWeeklyPage() {
       {/* Header */}
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div>
-          <h1 className="page-title">Jadwal Misa Mingguan</h1>
-          <p className="page-subtitle">8 petugas/slot · 4 slot · Draft → Publish</p>
+          <h1 className="page-title">{simple?'Kelola jadwal':'Jadwal Misa Mingguan'}</h1>
+          {!simple && <p className="page-subtitle">8 petugas/slot · 4 slot · Draft → Publish</p>}
         </div>
         <div className="flex gap-2 items-center flex-wrap">
           <WeekSelector month={month} year={year} onPrev={prevMonth} onNext={nextMonth} onRefresh={loadEvents} />
+          {simple ? activeTab==='jadwal' && <>
+            {!selectMode && <button disabled={loading || generating} className="btn-primary gap-2" onClick={()=>setCreating(true)}><Plus size={17}/>{generating?'Menyusun…':'Buat jadwal'}</button>}
+            {(events.length>0 || selectMode) && <button className="btn-ghost gap-2" onClick={selectMode?exitSelectMode:enterSelectMode}><ImageDown size={16}/>{selectMode?'Batal pilih':'Unduh gabungan'}</button>}
+            {creating && <ActionPanel title={'Buat jadwal · '+period} close={()=>setCreating(false)}>
+              {[
+                {name:'Susun draf mingguan',detail:'Buat jadwal otomatis untuk '+period+'.',run:()=>generate()},
+                {name:'Misa khusus',detail:'Atur satu perayaan dan jam misanya.',run:()=>setShowAddMisa(true)},
+                {name:'Misa Besar',detail:'Susun rangkaian perayaan, PIC dan latihan.',run:()=>setShowMajorMassWizard(true)}
+              ].map(choice=><button key={choice.name} className="text-left w-full p-4 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-amber-500/10" onClick={()=>{setCreating(false);choice.run()}}>
+                <strong>{choice.name}</strong><span className="block text-sm mt-1 text-slate-600 dark:text-slate-300">{choice.detail}</span>
+              </button>)}
+            </ActionPanel>}
+          </> : <>
           <button onClick={() => generate()} disabled={generating} className="btn-primary gap-2">
             <Zap size={16}/> {generating ? 'Generating...' : 'Generate Draft'}
           </button>
@@ -374,16 +392,16 @@ export default function ScheduleWeeklyPage() {
           >
             <ImageDown size={16}/>
             {selectMode ? 'Batal Pilih' : 'Export Gabungan'}
-          </button>
+          </button></>}
         </div>
       </div>
 
       {/* Tabs */}
       <div className="nav-tab-wrapper">
         {TABS.map(t => (
-          <button key={t.key} onClick={() => setActiveTab(t.key)}
-            className={`px-4 py-2 rounded-lg text-sm transition-all ${activeTab === t.key ? 'nav-tab-active' : 'nav-tab-inactive'}`}>
-            {t.label}
+          <button key={t.key} onClick={() => {if(simple && selectMode && t.key!=="jadwal")exitSelectMode();setActiveTab(t.key)}}
+            className={`${simple?"px-2 sm:px-4 flex-1":"px-4"} py-2 rounded-lg text-sm transition-all ${activeTab === t.key ? 'nav-tab-active' : 'nav-tab-inactive'}`}>
+            {simple ? {jadwal:'Jadwal',pic:'PIC',pelatih:'Latihan',monitor:'Prioritas'}[t.key] : t.label}
           </button>
         ))}
       </div>
@@ -391,11 +409,12 @@ export default function ScheduleWeeklyPage() {
       {/* Status chips */}
       {events.length > 0 && (
         <div className="flex gap-3 flex-wrap">
-          {draftCount > 0 && <div className="badge-yellow flex items-center gap-1.5 px-3 py-1.5"><FileEdit size={13}/> {draftCount} draft</div>}
-          {pubCount   > 0 && <div className="badge-green  flex items-center gap-1.5 px-3 py-1.5"><Globe    size={13}/> {pubCount} published</div>}
+          {draftCount > 0 && <div className="badge-yellow flex items-center gap-1.5 px-3 py-1.5"><FileEdit size={13}/> {draftCount} {simple?"draf":"draft"}</div>}
+          {pubCount   > 0 && <div className="badge-green  flex items-center gap-1.5 px-3 py-1.5"><Globe    size={13}/> {pubCount} {simple?"terbit":"published"}</div>}
         </div>
       )}
 
+      {(activeTab==='jadwal' || (simple && activeTab==='pelatih')) && <EditEventModal editEvent={editEvent} setEditEvent={setEditEvent} picOptions={picOptions} loadEvents={loadEvents} saveEditEvent={saveEditEvent}/>}
       {/* ── TAB: JADWAL ── */}
       {activeTab === 'jadwal' && (
         <>
@@ -404,9 +423,9 @@ export default function ScheduleWeeklyPage() {
           ) : events.length === 0 ? (
             <div className="card text-center py-14">
               <p className="text-gray-500 font-medium">Belum ada jadwal bulan ini</p>
-              <button onClick={() => generate()} disabled={generating} className="btn-primary mt-4 gap-2">
+              {!simple && <button onClick={() => generate()} disabled={generating} className="btn-primary mt-4 gap-2">
                 <Zap size={16}/> Generate Sekarang
-              </button>
+              </button>}
             </div>
           ) : (
             <>
@@ -470,7 +489,7 @@ export default function ScheduleWeeklyPage() {
             </>
           )}
 
-          <EditEventModal editEvent={editEvent} setEditEvent={setEditEvent} picOptions={picOptions} loadEvents={loadEvents} saveEditEvent={saveEditEvent}/>
+
           <DeleteEventModal deleteConf={deleteConf} setDeleteConf={setDeleteConf} deleteEvent={deleteEvent}/>
           <AddMisaModal showAddMisa={showAddMisa} setShowAddMisa={setShowAddMisa} addMisaForm={addMisaForm} setAddMisaForm={setAddMisaForm} addMisaKhusus={addMisaKhusus}/>
           {showMajorMassWizard && <MajorMassWizardModal isOpen onClose={() => setShowMajorMassWizard(false)} onComplete={loadEvents} />}
