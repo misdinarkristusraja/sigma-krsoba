@@ -1,7 +1,7 @@
 import React from 'react';
 import { UserCheck, AlertTriangle } from 'lucide-react';
 import { formatDate, tagDuplicateNames, getPicsForSlot } from '@/lib/utils';
-import { massSlots, slotLabel } from '@/lib/swapUtils';
+import { massSlots, needsWeeklySlotReview } from '@/lib/swapUtils';
 
 interface AssignmentMatrixProps {
   ev: any;
@@ -9,6 +9,7 @@ interface AssignmentMatrixProps {
 
 export function AssignmentMatrix({ ev }: AssignmentMatrixProps) {
   const slots = massSlots(ev);
+  const review = needsWeeklySlotReview(ev);
   const nSlots = slots.length;
   const asgn = ev.assignments || [];
 
@@ -18,14 +19,14 @@ export function AssignmentMatrix({ ev }: AssignmentMatrixProps) {
 
   return (
     <div className={`grid gap-3 ${nSlots <= 2 ? 'grid-cols-2' : nSlots === 3 ? 'grid-cols-3' : 'grid-cols-2 xl:grid-cols-4'}`}>
-      {slots.map(({ slot, tanggal, quota }) => {
+      {slots.map(({ slot, tanggal, jam, quota }) => {
         const people   = asgn.filter((a: any) => a.slot_number === slot);
         const slotPics = getPicsForSlot(ev.event_pics, slot);
         const picNames = slotPics.map((p: any) => p.nama).join(' & ') || null;
         const hpA      = slotPics[0]?.hp || null;
 
-        const jamLabel = slotLabel(slot, ev.tipe_event, ev.draft_note);
-        const tglLabel = tanggal ? formatDate(tanggal, 'EEEE, dd MMM') : '';
+        const jamLabel = review ? 'Misa ' + slot : 'Misa ' + slot + ' · ' + jam.replace('.', ':') + ' WIB';
+        const tglLabel = !review && tanggal ? formatDate(tanggal, 'EEEE, dd MMM') : '';
 
         return (
           <div key={slot} className="bg-gray-50 dark:bg-slate-800/90 rounded-xl p-3 space-y-2 border border-gray-100 dark:border-slate-700">
@@ -33,7 +34,7 @@ export function AssignmentMatrix({ ev }: AssignmentMatrixProps) {
               <p className="text-xs font-bold text-gray-700 dark:text-slate-200">{jamLabel}</p>
               <p className="text-[10px] text-gray-500 dark:text-slate-400">{tglLabel}</p>
               {ev.is_draft && <p className="text-xs text-gray-500">{people.length} / {quota ?? ev.jumlah_petugas ?? 8} petugas</p>}
-              {picNames ? (
+              {ev.major_mass_series_id ? <p className="text-xs">PIC dikelola di Dashboard PIC</p> : picNames ? (
                 <div className="mt-1">
                   <p className="text-[11px] text-brand-700 dark:text-amber-400 flex items-center gap-1 font-medium">
                     <UserCheck size={11} />PIC: {picNames}

@@ -16,7 +16,8 @@ import { Zap, FileEdit, Globe, Check, Pencil, Trash2, Plus, X as XIcon, ImageDow
 import toast from 'react-hot-toast';
 import { exportCombinedPNG } from './components/ExportToolbar';
 import { allocateDuties, loadDutyRotation } from '@/lib/dutyRotation';
-import { massSlots, slotLabel, serializeMassSlots } from '@/lib/swapUtils';
+import { massSlots, needsWeeklySlotReview, slotLabel, serializeMassSlots } from '@/lib/swapUtils';
+import { Link } from 'react-router-dom';
 
 export default function ScheduleWeeklyPage() {
   const { isAdmin } = useAuth();
@@ -50,6 +51,10 @@ export default function ScheduleWeeklyPage() {
   }
   async function handleExportCombined() {
     const selected = events.filter(ev => selectedExportIds.has(ev.id));
+    if (selected.some(needsWeeklySlotReview)) {
+      toast.error('Periksa tanggal dan jam misa yang ditandai sebelum mengekspor.');
+      return;
+    }
     if (!selected.length) return;
     setExportingCombined(true);
     await exportCombinedPNG(selected, picOptions);
@@ -157,6 +162,10 @@ export default function ScheduleWeeklyPage() {
 
   // ── Event actions ──────────────────────────────────────────
   async function publishEvent(ev: any) {
+    if (needsWeeklySlotReview(ev)) {
+      toast.error('Periksa tanggal dan jam tiap misa di menu Edit sebelum menerbitkan.');
+      return;
+    }
     if (!ev.tanpa_latihan) {
       const count = ev.event_latihan?.length || 0;
       const required = ev.tipe_event === 'Mingguan' ? 1 : (ev.min_sesi_latihan || 1);
@@ -324,7 +333,7 @@ export default function ScheduleWeeklyPage() {
 
   // ── Group vigili with parent ───────────────────────────────
   const vigiliEvents = events.filter((e: any) =>
-    e.tipe_event === 'Misa_Khusus' &&
+    !e.major_mass_series_id && e.tipe_event === 'Misa_Khusus' &&
     (e.perayaan?.toLowerCase().startsWith('misa vigili') || e.draft_note?.toLowerCase().includes('vigili h-1'))
   );
   const mainEvents = events.filter((e: any) => !vigiliEvents.includes(e));
@@ -441,7 +450,7 @@ export default function ScheduleWeeklyPage() {
                 const isSelected = selectedExportIds.has(ev.id);
                 return (
                   <div key={ev.id} className={`relative rounded-2xl transition-all ${selectMode && isSelected ? 'ring-2 ring-brand-500 ring-offset-2' : ''}`}>
-                    {selectMode && (
+                    {selectMode && !needsWeeklySlotReview(ev) && (
                       <label className="absolute top-3 left-3 z-10 flex items-center gap-1.5 cursor-pointer select-none">
                         <input
                           type="checkbox"
@@ -466,7 +475,7 @@ export default function ScheduleWeeklyPage() {
           <EditEventModal editEvent={editEvent} setEditEvent={setEditEvent} picOptions={picOptions} loadEvents={loadEvents} saveEditEvent={saveEditEvent}/>
           <DeleteEventModal deleteConf={deleteConf} setDeleteConf={setDeleteConf} deleteEvent={deleteEvent}/>
           <AddMisaModal showAddMisa={showAddMisa} setShowAddMisa={setShowAddMisa} addMisaForm={addMisaForm} setAddMisaForm={setAddMisaForm} addMisaKhusus={addMisaKhusus}/>
-          <MajorMassWizardModal isOpen={showMajorMassWizard} onClose={() => setShowMajorMassWizard(false)} onComplete={loadEvents} />
+          {showMajorMassWizard && <MajorMassWizardModal isOpen onClose={() => setShowMajorMassWizard(false)} onComplete={loadEvents} />}
         </>
       )}
 
@@ -476,6 +485,9 @@ export default function ScheduleWeeklyPage() {
           {events.length === 0
             ? <div className="card text-center py-10 text-gray-400">Belum ada jadwal bulan ini</div>
             : events.map((ev: any) => {
+              if (ev.major_mass_series_id) return <Link key={ev.id} className="card block" to={'/pic-misa-besar?event=' + ev.id}>
+                {ev.perayaan || ev.nama_event} · Kelola akun PIC di Dashboard PIC
+              </Link>;
               const lc      = getLiturgyClass(ev.warna_liturgi);
               const nSlots = massSlots(ev).length;
               const isEditing = editPicEventId === ev.id;

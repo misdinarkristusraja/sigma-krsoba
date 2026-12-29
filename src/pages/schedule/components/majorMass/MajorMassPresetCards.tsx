@@ -17,7 +17,7 @@ export function MajorMassPresetCards({ onSelectPreset, selectedType }: MajorMass
     const slots: MajorMassSlotConfig[] = [
       {
         id: `natal-1`,
-        name: `Malam Natal I (17.00)`,
+        name: `Malam Natal I`,
         date: `${year}-12-24`,
         time: '17:00',
         quota: 10,
@@ -28,7 +28,7 @@ export function MajorMassPresetCards({ onSelectPreset, selectedType }: MajorMass
       },
       {
         id: `natal-2`,
-        name: `Malam Natal II (20.00)`,
+        name: `Malam Natal II`,
         date: `${year}-12-24`,
         time: '20:00',
         quota: 10,
@@ -39,7 +39,7 @@ export function MajorMassPresetCards({ onSelectPreset, selectedType }: MajorMass
       },
       {
         id: `natal-3`,
-        name: `Misa Natal Pagi (08.00)`,
+        name: `Misa Natal Pagi`,
         date: `${year}-12-25`,
         time: '08:00',
         quota: 8,
@@ -50,7 +50,7 @@ export function MajorMassPresetCards({ onSelectPreset, selectedType }: MajorMass
       },
       {
         id: `natal-4`,
-        name: `Misa Natal Siang/Sore (17.00)`,
+        name: `Misa Natal Siang/Sore`,
         date: `${year}-12-25`,
         time: '17:00',
         quota: 8,
@@ -80,7 +80,7 @@ export function MajorMassPresetCards({ onSelectPreset, selectedType }: MajorMass
       {
         id: `ps-1`,
         color: 'Merah',
-        name: `Minggu Palma (08.00)`,
+        name: `Minggu Palma`,
         date: day(-7),
         time: '08:00',
         quota: 8,
@@ -91,7 +91,7 @@ export function MajorMassPresetCards({ onSelectPreset, selectedType }: MajorMass
       },
       {
         id: `ps-2`,
-        name: `Kamis Putih I (17.00)`,
+        name: `Kamis Putih I`,
         date: day(-3),
         time: '17:00',
         quota: 10,
@@ -103,7 +103,7 @@ export function MajorMassPresetCards({ onSelectPreset, selectedType }: MajorMass
       {
         id: `ps-3`,
         color: 'Merah',
-        name: `Jumat Agung I (15.00)`,
+        name: `Jumat Agung I`,
         date: day(-2),
         time: '15:00',
         quota: 10,
@@ -114,7 +114,7 @@ export function MajorMassPresetCards({ onSelectPreset, selectedType }: MajorMass
       },
       {
         id: `ps-4`,
-        name: `Vigili Paskah / Malam Paskah I (17.30)`,
+        name: `Vigili Paskah / Malam Paskah I`,
         date: day(-1),
         time: '17:30',
         quota: 12,
@@ -125,7 +125,7 @@ export function MajorMassPresetCards({ onSelectPreset, selectedType }: MajorMass
       },
       {
         id: `ps-5`,
-        name: `Vigili Paskah / Malam Paskah II (20.30)`,
+        name: `Vigili Paskah / Malam Paskah II`,
         date: day(-1),
         time: '20:30',
         quota: 12,
@@ -136,7 +136,7 @@ export function MajorMassPresetCards({ onSelectPreset, selectedType }: MajorMass
       },
       {
         id: `ps-6`,
-        name: `Misa Hari Raya Paskah (08.00)`,
+        name: `Misa Hari Raya Paskah`,
         date: day(0),
         time: '08:00',
         quota: 8,

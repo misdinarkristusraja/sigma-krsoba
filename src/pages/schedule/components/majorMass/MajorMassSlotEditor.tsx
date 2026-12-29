@@ -138,7 +138,7 @@ export function MajorMassSlotEditor({ slots, onChangeSlots }: MajorMassSlotEdito
                   Jam Misa
                 </label>
                 <input
-                  type="text"
+                  type="time"
                   className="input text-xs py-1.5"
                   value={slot.time}
                   placeholder="17:00"
@@ -152,7 +152,7 @@ export function MajorMassSlotEditor({ slots, onChangeSlots }: MajorMassSlotEdito
                 </label>
                 <input
                   type="number"
-                  min={2}
+                  min={1}
                   max={30}
                   className="input text-xs py-1.5 font-bold text-brand-700 dark:text-amber-400"
                   value={slot.quota}

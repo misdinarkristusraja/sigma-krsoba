@@ -1,4 +1,6 @@
 import React from 'react';
+import { Link } from 'react-router-dom';
+import { needsWeeklySlotReview } from '@/lib/swapUtils';
 import { Edit2, Globe, Lock, Trash2, FileEdit, UserCheck } from 'lucide-react';
 import { formatDate, getLiturgyClass, getPicsForSlot } from '@/lib/utils';
 import { AssignmentMatrix } from './AssignmentMatrix';
@@ -73,6 +75,7 @@ function VigiliSection({ vigili, picOptions, onEdit, onDelete, onPublish, onUnpu
 
 export function EventCard({ ev, vigili, picOptions, onEdit, onDelete, onPublish, onUnpublish }: EventCardProps) {
   const lc = getLiturgyClass(ev.warna_liturgi);
+  const review = needsWeeklySlotReview(ev);
 
   const pelatihNicks = (ev.event_pelatih || [])
     .sort((a: any, b: any) => a.urutan - b.urutan)
@@ -111,6 +114,9 @@ export function EventCard({ ev, vigili, picOptions, onEdit, onDelete, onPublish,
         </div>
 
         <div className="flex gap-1 flex-shrink-0 flex-wrap justify-end">
+          {ev.major_mass_series_id ? (
+            <Link className="btn-outline btn-sm" to={'/pic-misa-besar?event=' + ev.id}>Kelola di Dashboard PIC</Link>
+          ) : <>
           <button onClick={() => onEdit({ ...ev })} className="btn-outline btn-sm gap-1 text-xs py-1">
             <Edit2 size={11}/> Edit
           </button>
@@ -122,14 +128,19 @@ export function EventCard({ ev, vigili, picOptions, onEdit, onDelete, onPublish,
                 <Lock size={11}/> Draft
               </button>
           }
-          <ExportToolbar ev={ev} picOptions={picOptions} />
+          </>}
+          {!review && <ExportToolbar ev={ev} picOptions={picOptions} />}
+          {!ev.major_mass_series_id &&
           <button onClick={() => onDelete(ev)} className="btn-ghost p-1 text-red-400 hover:bg-red-50">
             <Trash2 size={13}/>
-          </button>
+          </button>}
         </div>
       </div>
 
       {/* Assignments grid */}
+      {review && <p role="alert" className="mb-3 text-sm text-amber-800 dark:text-amber-300">
+        Tanggal atau jam misa belum pasti. Buka Edit dan periksa setiap misa sebelum membagikan jadwal.
+      </p>}
       <AssignmentMatrix ev={ev} />
 
       {/* Pelatih piket */}

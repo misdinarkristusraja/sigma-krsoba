@@ -9,6 +9,7 @@ import { fetchMajorMassPoolAndScores, persistMajorMassSeries } from '@/lib/major
 import { MajorMassPresetCards } from './MajorMassPresetCards';
 import { MajorMassSlotEditor } from './MajorMassSlotEditor';
 import { MajorMassPreviewMatrix } from './MajorMassPreviewMatrix';
+import { jakartaDate } from '@/lib/jakartaDate';
 
 interface MajorMassWizardModalProps {
   isOpen: boolean;
@@ -23,12 +24,12 @@ export function MajorMassWizardModal({ isOpen, onClose, onComplete }: MajorMassW
 
   // Form State
   const today = new Date();
-  const sixMonthsAgo = new Date(+today - 180 * 24 * 3600 * 1000).toISOString().split('T')[0];
-  const todayStr = today.toISOString().split('T')[0];
+  const sixMonthsAgo = jakartaDate(new Date(+today - 180 * 24 * 3600 * 1000));
+  const todayStr = jakartaDate(today);
 
   const [rules, setRules] = useState<MajorMassRules>({
     seriesType: 'natal',
-    seriesName: 'Natal 2026',
+    seriesName: 'Natal ' + todayStr.slice(0, 4),
     evalStartDate: sixMonthsAgo,
     evalEndDate: todayStr,
     maxDutyPerMember: 1,
@@ -41,6 +42,7 @@ export function MajorMassWizardModal({ isOpen, onClose, onComplete }: MajorMassW
   const [slots, setSlots] = useState<MajorMassSlotConfig[]>([]);
   const [memberPool, setMemberPool] = useState<MajorMassMember[]>([]);
   const [allocation, setAllocation] = useState<MajorMassAllocationResult | null>(null);
+  useEffect(() => { setAllocation(null); }, [slots, rules]);
 
   // Initialize with Natal preset on first open
   useEffect(() => {
@@ -49,7 +51,7 @@ export function MajorMassWizardModal({ isOpen, onClose, onComplete }: MajorMassW
       setSlots([
         {
           id: `natal-1`,
-          name: `Malam Natal I (17.00)`,
+          name: `Malam Natal I`,
           date: `${year}-12-24`,
           time: '17:00',
           quota: 10,
@@ -60,7 +62,7 @@ export function MajorMassWizardModal({ isOpen, onClose, onComplete }: MajorMassW
         },
         {
           id: `natal-2`,
-          name: `Malam Natal II (20.00)`,
+          name: `Malam Natal II`,
           date: `${year}-12-24`,
           time: '20:00',
           quota: 10,
@@ -71,7 +73,7 @@ export function MajorMassWizardModal({ isOpen, onClose, onComplete }: MajorMassW
         },
         {
           id: `natal-3`,
-          name: `Misa Natal Pagi (08.00)`,
+          name: `Misa Natal Pagi`,
           date: `${year}-12-25`,
           time: '08:00',
           quota: 8,
@@ -82,7 +84,7 @@ export function MajorMassWizardModal({ isOpen, onClose, onComplete }: MajorMassW
         },
         {
           id: `natal-4`,
-          name: `Misa Natal Siang/Sore (17.00)`,
+          name: `Misa Natal Siang/Sore`,
           date: `${year}-12-25`,
           time: '17:00',
           quota: 8,
@@ -246,7 +248,7 @@ export function MajorMassWizardModal({ isOpen, onClose, onComplete }: MajorMassW
                   className="input font-semibold"
                   value={rules.seriesName}
                   onChange={e => setRules(r => ({ ...r, seriesName: e.target.value }))}
-                  placeholder="Contoh: Natal 2026 atau Pekan Suci 2026"
+                  placeholder="Contoh: Pekan Suci atau Natal"
                 />
               </div>
 

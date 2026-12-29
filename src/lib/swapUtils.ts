@@ -96,6 +96,18 @@ function hasWeekendTemplate(type?: string | null) {
   return !type || ['Mingguan', 'Jumper', 'Sabtu_Imam'].includes(type);
 }
 
+// Only a standard Sunday anchor can safely imply a Saturday anticipation Mass.
+export function needsWeeklySlotReview(event: Parameters<typeof massSlots>[0]) {
+  if (event.tipe_event !== 'Mingguan') return false;
+  const slots = event.slot_schedule?.length ? event.slot_schedule : parseSlotScheduleUniversal(event.draft_note);
+  const count = event.jumlah_misa ?? 4;
+  if (slots.length) {
+    return slots.length !== count || new Set(slots.map(s => s.slot)).size !== count
+      || slots.some(s => !s.tanggal || !s.jam || s.slot < 1 || s.slot > count);
+  }
+  return count !== 4 || new Date(event.tanggal_tugas + 'T00:00:00Z').getUTCDay() !== 0;
+}
+
 export function massSlots(event: {
   tanggal_tugas?: string | null;
   tipe_event?: string | null;

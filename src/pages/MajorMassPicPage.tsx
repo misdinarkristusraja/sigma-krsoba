@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { supabase as client } from '../lib/supabase';
 import { massSlots, serializeMassSlots } from '../lib/swapUtils';
 
@@ -24,6 +24,10 @@ function EventEditor({ event, organizer, reload }: { event: Event; organizer: bo
   const [person, setPerson] = useState('');
   const [note, setNote] = useState('');
   const [saving, setSaving] = useState(false);
+  const draftChanged = date !== slot.tanggal || time !== slot.jam.replace('.', ':')
+    || pic !== (event.picId || '') || roster.length !== event.users.length
+    || roster.some((member, index) => member.id !== event.users[index]?.id);
+  const sessionsChanged = JSON.stringify(sessions) !== JSON.stringify(event.sessions);
 
   useEffect(() => {
     if (!event.draft) return;
@@ -83,7 +87,7 @@ function EventEditor({ event, organizer, reload }: { event: Event; organizer: bo
         <p className="text-sm">PIC: {event.picName || 'Belum ditetapkan'} · {roster.length}/{event.quota} petugas</p>
       </div>
       {event.draft && (
-        <div className="space-y-3">
+        <fieldset className="space-y-3" disabled={saving || sessionsChanged}>
           <div className="grid gap-3 sm:grid-cols-3">
             <label className="text-sm">Tanggal misa<input className="input" type="date" value={date} onChange={e => setDate(e.target.value)} /></label>
             <label className="text-sm">Jam misa WIB<input className="input" type="time" value={time} onChange={e => setTime(e.target.value)} /></label>
@@ -112,11 +116,16 @@ function EventEditor({ event, organizer, reload }: { event: Event; organizer: bo
           </div>
           <div className="flex flex-wrap gap-2">
             <button className="btn-secondary" disabled={saving} onClick={() => void save('draft')}>Simpan draft misa</button>
-            {organizer && <button className="btn-primary" disabled={saving} onClick={() => void save('publish')}>{event.seriesType === 'pekan_suci' ? 'Terbitkan rangkaian' : 'Terbitkan perayaan'}</button>}
+            {organizer && <button className="btn-primary" disabled={saving || draftChanged} onClick={() => void save('publish')}>{event.seriesType === 'pekan_suci' ? 'Terbitkan rangkaian' : 'Terbitkan perayaan'}</button>}
+            {draftChanged && <button className="btn-secondary" onClick={() => {
+              setDate(slot.tanggal); setTime(slot.jam.replace('.', ':')); setRoster(event.users); setPic(event.picId || '');
+            }}>Batalkan perubahan misa</button>}
           </div>
-        </div>
+        </fieldset>
       )}
-      <div className="space-y-3 border-t pt-4">
+      {draftChanged && <p role="status">Simpan perubahan misa sebelum mengatur latihan atau menerbitkan jadwal.</p>}
+      {sessionsChanged && <p role="status">Simpan perubahan latihan sebelum mengubah jadwal misa.</p>}
+      <fieldset className="space-y-3 border-t pt-4" disabled={saving || draftChanged}>
         <h3 className="font-semibold">Sesi latihan · minimal {event.minSessions} sesi</h3>
         {event.seriesId && <p className="text-sm">Untuk gladi gabungan, pakai kode yang sama pada sesi dengan tanggal dan jam yang sama di setiap perayaan terkait.</p>}
         {sessions.map((session, index) => {
@@ -134,9 +143,10 @@ function EventEditor({ event, organizer, reload }: { event: Event; organizer: bo
         <div className="flex flex-wrap gap-2">
           <button className="btn-secondary" onClick={() => setSessions(list => [...list, { id: null, tanggal: '', jam: '', lokasi: null, catatan: null, mandatory: false, shared_code: null }])}>Tambah sesi</button>
           <button className="btn-primary" disabled={saving} onClick={() => void save('sessions')}>Simpan sesi latihan</button>
+          {sessionsChanged && <button className="btn-secondary" onClick={() => setSessions(event.sessions)}>Batalkan perubahan latihan</button>}
           {!event.draft && <Link className="btn-secondary" to={'/scan-latihan?event=' + event.id}>Buka Presensi Latihan</Link>}
         </div>
-      </div>
+      </fieldset>
       {note && <p role="alert" className="text-sm text-red-600">{note}</p>}
     </section>
   );
@@ -145,15 +155,15 @@ function EventEditor({ event, organizer, reload }: { event: Event; organizer: bo
 export default function MajorMassPicPage() {
   const [work, setWork] = useState<Work>();
   const [error, setError] = useState('');
-  const [selected, setSelected] = useState('');
+  const [params, setParams] = useSearchParams();
   const load = useCallback(async () => {
     const { data, error } = await supabase.rpc('list_major_mass_work');
     if (error) { setError(error.message); return; }
     setError('');
     setWork(data);
-    setSelected(current => data.events.some((event: Event) => event.id === current) ? current : data.events[0]?.id || '');
   }, []);
   useEffect(() => { void load(); }, [load]);
+  const selected = params.get('event') || work?.events[0]?.id || '';
   const event = work?.events.find(item => item.id === selected);
   return <div className="space-y-4">
     <h1 className="page-title">Dashboard PIC Misa Besar</h1>
@@ -161,7 +171,8 @@ export default function MajorMassPicPage() {
     {!work && !error && <p>Memuat jadwal…</p>}
     {work && !work.events.length && <p>Belum ada perayaan yang dapat Anda kelola.</p>}
     {!!work?.events.length && <label className="block text-sm">Perayaan
-      <select className="input" value={selected} onChange={e => setSelected(e.target.value)}>
+      <select className="input" value={event?.id || ''} onChange={e => setParams({ event: e.target.value }, { replace: true })}>
+        {!event && <option disabled value="">Perayaan tidak tersedia. Pilih perayaan lain.</option>}
         {work.events.map(item => <option key={item.id} value={item.id}>{item.date} · {item.name}{item.draft ? ' (Draft)' : ''}</option>)}
       </select>
     </label>}
