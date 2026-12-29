@@ -313,6 +313,18 @@ export default function DashboardPage() {
         </div>
       )}
 
+      {/* Opt-in alert */}
+      {optinWindow && profile?.role === 'Misdinar_Aktif' && (
+        <div className="bg-blue-50 border border-blue-200 rounded-xl p-4 flex items-center gap-3">
+          <Bell size={20} className="text-blue-600 flex-shrink-0" />
+          <div className="flex-1">
+            <p className="text-sm font-semibold text-blue-800">Window Opt-in Misa Harian Terbuka!</p>
+            <p className="text-xs text-blue-600">Isi kesediaan kamu untuk Misa Harian bulan depan sebelum tanggal 20.</p>
+          </div>
+          <Link to="/jadwal-harian" className="btn-primary btn-sm">Isi Sekarang</Link>
+        </div>
+      )}
+
       <MoreDashboard simple={simple}>
       {/* Pengurus stats */}
       {isPengurus && (
@@ -344,18 +356,6 @@ export default function DashboardPage() {
               {[1,2,3,4,5,6].map(i => <div key={i} className="skeleton h-16 rounded-xl"/>)}
             </div>
           )}
-        </div>
-      )}
-
-      {/* Opt-in alert */}
-      {optinWindow && profile?.role === 'Misdinar_Aktif' && (
-        <div className="bg-blue-50 border border-blue-200 rounded-xl p-4 flex items-center gap-3">
-          <Bell size={20} className="text-blue-600 flex-shrink-0" />
-          <div className="flex-1">
-            <p className="text-sm font-semibold text-blue-800">Window Opt-in Misa Harian Terbuka!</p>
-            <p className="text-xs text-blue-600">Isi kesediaan kamu untuk Misa Harian bulan depan sebelum tanggal 20.</p>
-          </div>
-          <Link to="/jadwal-harian" className="btn-primary btn-sm">Isi Sekarang</Link>
         </div>
       )}
 
