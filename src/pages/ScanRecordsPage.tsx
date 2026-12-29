@@ -20,6 +20,7 @@ export default function ScanRecordsPage() {
   const [records,  setRecords]  = useState<any[]>([]);
   const [loading,  setLoading]  = useState(true);
   const [search,   setSearch]   = useState('');
+  const [failed,setFailed]=useState(false);
   const [filter,   setFilter]   = useState({ scan_type: '', anomaly: '', date: '',method:'',slot:'',mass:'' });
   const [page,     setPage]     = useState(0);
   const PAGE_SIZE = 50;
@@ -29,7 +30,7 @@ export default function ScanRecordsPage() {
   const loadRecords = useCallback(async () => {
     const current = ++request.current;
     setLoading(true);
-    setRecords([]);
+    setRecords([]); setFailed(false);setPage(0);
     try {
       const combined: any[] = [];
       for (let offset=0; ; offset+=500) {
@@ -65,7 +66,8 @@ export default function ScanRecordsPage() {
       setRecords(combined);
       setRevision(n=>n+1);
     } catch (err: any) {
-      console.error('loadRecords:', err);
+      if(current!==request.current)return;
+      setFailed(true);
       toast.error('Gagal memuat riwayat scan.');
     } finally {
       if (current===request.current) setLoading(false);
@@ -114,7 +116,7 @@ export default function ScanRecordsPage() {
     downloadCSV(rows, headers, `scan-records-${Date.now()}.csv`);
   }
 
-  const anomalyCount = records.filter(r => r.is_anomaly && !r.anomaly_review_status).length;
+  const anomalyCount = filtered.filter(r => r.is_anomaly && !r.anomaly_review_status).length;
   async function reviewAnomaly(record: any, decision: 'approved' | 'rejected') {
     const reason = window.prompt(decision === 'approved' ? 'Alasan menyetujui presensi:' : 'Alasan menolak presensi:');
     if (!reason?.trim()) return;
@@ -134,7 +136,7 @@ export default function ScanRecordsPage() {
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div>
           <h1 className="page-title">Riwayat Scan</h1>
-          <p className="page-subtitle">{total.toLocaleString('id')} total record{anomalyCount > 0 && ` · ${anomalyCount} anomali menunggu pemeriksaan`}</p>
+          <p className="page-subtitle">{failed?'Riwayat tidak tersedia':total.toLocaleString('id')+' catatan'}{anomalyCount > 0 && ` · ${anomalyCount} anomali menunggu pemeriksaan`}</p>
         </div>
         <div className="flex gap-2">
           <button onClick={loadRecords} className="btn-ghost p-2" title="Refresh"><RefreshCw size={16} /></button>
@@ -207,7 +209,7 @@ export default function ScanRecordsPage() {
             <tbody>
               {loading ? (
                 <tr><td colSpan={8} className="text-center py-10 text-gray-400 dark:text-slate-400">Memuat...</td></tr>
-              ) : filtered.length === 0 ? (
+              ) : failed ? <tr><td colSpan={8} role="alert">Riwayat belum lengkap. Muat ulang untuk melihat dan mengekspor data.</td></tr> : filtered.length === 0 ? (
                 <tr><td colSpan={8} className="text-center py-10 text-gray-400 dark:text-slate-400">Tidak ada data</td></tr>
               ) : filtered.slice(page*PAGE_SIZE,(page+1)*PAGE_SIZE).map(r => {
                 const sl = SCAN_TYPE_LABELS[r.scan_type] || { label: r.scan_type, color: 'badge-gray' };

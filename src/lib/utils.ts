@@ -236,7 +236,10 @@ export function hitungPoin({ isDijadwalkan, isHadirTugas, isHadirLatihan, isWalk
 interface CSVHeader { label: string; key: string }
 
 export function downloadCSV(rows: Record<string, unknown>[], headers: CSVHeader[], filename: string): void {
-  const escape = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const escape = (value: unknown) => {
+    const v=typeof value==='string' && /^\s*[=+@-]/.test(value) ? "'"+value : value;
+    return `"${String(v ?? '').replace(/"/g, '""')}"`;
+  };
   const headerRow = headers.map(h => escape(h.label)).join(',');
   const dataRows  = rows.map(r => headers.map(h => escape(r[h.key])).join(','));
   const csv  = [headerRow, ...dataRows].join('\n');

@@ -81,6 +81,7 @@ export default function RecapPage() {
   const [preset, setPreset] = useState<number | null | undefined>(3);
   const [dateTo,    setDateTo]   = useState(jakartaDate(new Date()));
   const personalRequest = React.useRef(0);
+  const [allFailed,setAllFailed]=useState(false);
   const allRequest = React.useRef(0);
   const [focus,setFocus]=useState('');
   const [filters,setFilters] = useState<Record<string,string>>({});
@@ -194,7 +195,7 @@ export default function RecapPage() {
 
   async function loadAll() {
     const request = ++allRequest.current;
-    setAllLoad(true); setAllRekap([]);
+    setAllLoad(true); setAllRekap([]); setAllFailed(false);
     try {
     const [members,allRows] = await Promise.all([
       fetchAllPages<any>((a,b)=>supabase.from('users').select('id,nama_panggilan,lingkungan,pendidikan,wilayah,role,status_jadwal')
@@ -215,6 +216,7 @@ export default function RecapPage() {
     });
     setAllRekap(result);
     } catch {
+      if(request===allRequest.current)setAllFailed(true);
       if(request===allRequest.current) import('react-hot-toast').then(({default:t})=>t.error('Rekap belum lengkap. Ekspor ditahan.'));
     } finally { if(request===allRequest.current) setAllLoad(false); }
   }
@@ -372,7 +374,7 @@ export default function RecapPage() {
         <>
           {loading ? (
             <div className="space-y-3">{[1,2,3].map(i=><div key={i} className="skeleton h-16 rounded-xl"/>)}</div>
-          ) : (
+          ) : !rawRekap ? <p role="alert">Data belum lengkap. Muat ulang sebelum mengekspor.</p> : (
             <>
               {/* Summary cards without points */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -380,7 +382,7 @@ export default function RecapPage() {
                   { label:'Tingkat Kehadiran', val: attendanceRate == null ? '—' : `${attendanceRate}%`, color:'text-emerald-700', bg:'bg-emerald-50' },
                   { label:'Total Hadir',        val: hadirCount,            color:'text-blue-700',    bg:'bg-blue-50' },
                   { label:'Absen (K6)',        val: k6Count,               color:'text-red-700',     bg:'bg-red-50' },
-                  { label:'Total Pekan',       val: rekapMinggu.length,    color:'text-gray-700',    bg:'bg-gray-50' },
+                  { label:'Total Acara',       val: rekapMinggu.length,    color:'text-gray-700',    bg:'bg-gray-50' },
                 ].map(c=>(
                   <div key={c.label} className={`card ${c.bg} border-0 text-center`}>
                     <div className={`text-3xl font-black ${c.color}`}>{c.val}</div>
@@ -547,7 +549,7 @@ export default function RecapPage() {
               <tbody>
                 {allLoading ? (
                   <tr><td colSpan={17} className="text-center py-8 text-gray-400">Menghitung rekap semua anggota...</td></tr>
-                ) : pgAllRekap.paged.map((m: any,i: number)=>{
+                ) : allFailed ? <tr><td colSpan={17} role="alert">Rekap belum lengkap. Muat ulang sebelum mengekspor.</td></tr> : pgAllRekap.paged.map((m: any,i: number)=>{
                   const globalIdx = (pgAllRekap.page - 1) * pgAllRekap.pageSize + i + 1;
                   return (
                     <tr key={m.id}>
