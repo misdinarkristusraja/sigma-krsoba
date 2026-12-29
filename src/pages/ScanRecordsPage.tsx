@@ -1,3 +1,4 @@
+import DutyRoster from './DutyRoster';
 import React, { useState, useEffect, useCallback } from 'react';
 import { supabase as supabaseTyped } from '../lib/supabase';
 const supabase = supabaseTyped as any;
@@ -21,31 +22,29 @@ export default function ScanRecordsPage() {
   const [search,   setSearch]   = useState('');
   const [filter,   setFilter]   = useState({ scan_type: '', anomaly: '', date: '' });
   const [page,     setPage]     = useState(0);
-  const [total,    setTotal]    = useState(0);
   const PAGE_SIZE = 50;
-  const [editRecord,  setEditRecord]  = useState<any>(null);  // record being edited
-  const [editSaving,  setEditSaving]  = useState(false);
+  const [revision,setRevision] = useState(0);
+  const request = React.useRef(0);
 
   const loadRecords = useCallback(async () => {
+    const current = ++request.current;
     setLoading(true);
+    setRecords([]);
     try {
+      const combined: any[] = [];
+      for (let offset=0; ; offset+=500) {
       let q = supabase
         .from('scan_records')
         .select(`
-          id, scan_type, is_walk_in, walkin_reason, timestamp,
+          id, input_method, duty_slot, scan_type, is_walk_in, walkin_reason, timestamp,
           qr_version, is_anomaly, anomaly_reason, anomaly_review_status,
-          user:user_id(nickname, nama_panggilan, lingkungan),
+          user:user_id(nickname, nama_panggilan, lingkungan, wilayah),
           scanner:scanner_user_id(nickname, nama_panggilan),
-          event:event_id(nama_event, perayaan)
-        `, { count: 'exact' })
-        .order('timestamp', { ascending: false })
-        .range(page * PAGE_SIZE, (page + 1) * PAGE_SIZE - 1);
-
-      // Pelatih hanya lihat scan yang dia lakukan sendiri
-      if (!isPengurus && profile?.id) {
-        q = q.eq('scanner_user_id', profile.id);
-      }
-
+          event:event_id(nama_event, perayaan, tipe_event)
+        `)
+        .order('timestamp', { ascending: false }).order('id')
+        .range(offset,offset+499);
+      if (filter.anomaly === 'pending') q=q.eq('is_anomaly',true).is('anomaly_review_status',null);
       if (filter.scan_type) q = q.eq('scan_type', filter.scan_type);
       if (filter.anomaly === 'yes') q = q.eq('is_anomaly', true);
       if (filter.anomaly === 'no')  q = q.eq('is_anomaly', false);
@@ -54,29 +53,35 @@ export default function ScanRecordsPage() {
              .lt('timestamp', jakartaLocalToISO(nextDate(filter.date) + 'T00:00'));
       }
 
-      const { data, error, count } = await q;
+      const { data, error } = await q;
+      if (current !== request.current) return;
       if (error) throw error;
-      setRecords(data || []);
-      setTotal(count || 0);
+      combined.push(...data);
+      if (data.length<500) break;
+      }
+      setRecords(combined);
+      setRevision(n=>n+1);
     } catch (err: any) {
       console.error('loadRecords:', err);
       toast.error('Gagal memuat riwayat scan.');
     } finally {
-      setLoading(false);
+      if (current===request.current) setLoading(false);
     }
-  }, [page, filter, profile?.id, isPengurus]);
+  }, [filter, profile?.id, isPengurus]);
 
   useEffect(() => { loadRecords(); }, [loadRecords]);
 
   const filtered = records.filter(r =>
     !search || [
       r.user?.nickname, r.user?.nama_panggilan, r.user?.lingkungan,
-      r.scanner?.nickname, r.event?.perayaan
+      r.user?.wilayah, r.scanner?.nickname, r.event?.perayaan, r.event?.nama_event, r.input_method, r.event?.tipe_event, r.duty_slot && "misa "+r.duty_slot
     ].some(v => v?.toLowerCase().includes(search.toLowerCase()))
   );
 
+  const total = filtered.length;
   function handleExport() {
     const headers = [
+      { key:'method',label:'Metode' }, { key:'slot',label:'Misa' }, { key:'decision',label:'Pemeriksaan' },
       { key: 'timestamp',   label: 'Waktu' },
       { key: 'user_nick',   label: 'Anggota' },
       { key: 'user_name',   label: 'Nama Panggilan' },
@@ -89,6 +94,9 @@ export default function ScanRecordsPage() {
       { key: 'qr_version',  label: 'QR Version' },
     ];
     const rows = filtered.map(r => ({
+      method: r.input_method || 'Lama / kegiatan',
+      slot: r.duty_slot || '',
+      decision: r.anomaly_review_status || (r.is_anomaly ? 'pending' : 'normal'),
       timestamp:  formatWIB(r.timestamp),
       user_nick:  r.user?.nickname || '',
       user_name:  r.user?.nama_panggilan || '',
@@ -103,21 +111,7 @@ export default function ScanRecordsPage() {
     downloadCSV(rows, headers, `scan-records-${Date.now()}.csv`);
   }
 
-  const anomalyCount = records.filter(r => r.is_anomaly).length;
-
-  async function saveEdit() {
-    if (!editRecord) return;
-    setEditSaving(true);
-    const { error } = await supabase.from('scan_records').update({
-      scan_type:      editRecord.scan_type,
-      walkin_reason:  editRecord.walkin_reason  || null,
-      is_walk_in:     editRecord.scan_type?.includes('walkin'),
-    }).eq('id', editRecord.id);
-    if (error) { toast.error('Gagal: ' + error.message); }
-    else       { toast.success('Scan record diperbarui'); setEditRecord(null); loadRecords(); }
-    setEditSaving(false);
-  }
-
+  const anomalyCount = records.filter(r => r.is_anomaly && !r.anomaly_review_status).length;
   async function reviewAnomaly(record: any, decision: 'approved' | 'rejected') {
     const reason = window.prompt(decision === 'approved' ? 'Alasan menyetujui presensi:' : 'Alasan menolak presensi:');
     if (!reason?.trim()) return;
@@ -130,13 +124,6 @@ export default function ScanRecordsPage() {
     }
     toast.success('Keputusan pemeriksaan disimpan.');
     loadRecords();
-  }
-
-  async function deleteRecord(id: any, name: any) {
-    if (!confirm(`Hapus scan record untuk ${name}? Tidak bisa dibatalkan.`)) return;
-    const { error } = await supabase.from('scan_records').delete().eq('id', id);
-    if (error) { toast.error('Gagal hapus: ' + error.message); }
-    else       { toast.success('Dihapus'); loadRecords(); }
   }
 
   return (
@@ -152,14 +139,15 @@ export default function ScanRecordsPage() {
         </div>
       </div>
 
+      <DutyRoster revision={revision} />
       {/* Anomali alert */}
       {anomalyCount > 0 && (
         <div className="bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800/60 rounded-xl p-3 flex items-center gap-2">
           <AlertTriangle size={16} className="text-red-600 dark:text-red-400 flex-shrink-0" />
           <p className="text-sm text-red-700 dark:text-red-300">
-            <strong>{anomalyCount} scan anomali</strong> pada halaman ini. Periksa alasan dan statusnya.
+            <strong>{anomalyCount} scan anomali</strong> menunggu keputusan. Periksa alasan dan statusnya.
           </p>
-          <button onClick={() => { setFilter(f => ({...f, anomaly: 'yes'})); setPage(0); }}
+          <button onClick={() => { setFilter(f => ({...f, anomaly: 'pending'})); setPage(0); }}
             className="ml-auto text-xs text-red-600 dark:text-red-400 underline">Lihat saja</button>
         </div>
       )}
@@ -169,7 +157,7 @@ export default function ScanRecordsPage() {
         <div className="relative flex-1 min-w-48">
           <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 dark:text-slate-500" />
           <input className="input pl-9" placeholder="Cari nama, lingkungan, event..."
-            value={search} onChange={e => setSearch(e.target.value)} />
+            value={search} onChange={e => {setSearch(e.target.value);setPage(0);}} />
         </div>
         <input type="date" className="input w-auto"
           value={filter.date}
@@ -182,7 +170,7 @@ export default function ScanRecordsPage() {
         <select className="input w-auto" value={filter.anomaly}
           onChange={e => { setFilter(f => ({...f, anomaly: e.target.value})); setPage(0); }}>
           <option value="">Semua</option>
-          <option value="yes">Anomali saja</option>
+          <option value="pending">Perlu diperiksa</option><option value="yes">Semua anomali</option>
           <option value="no">Normal saja</option>
         </select>
         {(filter.date || filter.scan_type || filter.anomaly) && (
@@ -211,10 +199,10 @@ export default function ScanRecordsPage() {
                 <tr><td colSpan={7} className="text-center py-10 text-gray-400 dark:text-slate-400">Memuat...</td></tr>
               ) : filtered.length === 0 ? (
                 <tr><td colSpan={7} className="text-center py-10 text-gray-400 dark:text-slate-400">Tidak ada data</td></tr>
-              ) : filtered.map(r => {
+              ) : filtered.slice(page*PAGE_SIZE,(page+1)*PAGE_SIZE).map(r => {
                 const sl = SCAN_TYPE_LABELS[r.scan_type] || { label: r.scan_type, color: 'badge-gray' };
                 return (
-                  <tr key={r.id} className={r.is_anomaly ? 'bg-red-50/80 dark:bg-red-950/40' : editRecord?.id === r.id ? 'bg-blue-50 dark:bg-slate-800/80' : ''}>
+                  <tr key={r.id} className={r.is_anomaly ? 'bg-red-50/80 dark:bg-red-950/40' : ''}>
                     <td className="text-xs text-gray-500 dark:text-slate-400 whitespace-nowrap">{formatWIB(r.timestamp, 'dd/MM HH:mm')}</td>
                     <td>
                       <div className="font-semibold text-gray-900 dark:text-slate-100 text-sm">{r.user?.nama_panggilan || '?'}</div>
@@ -225,12 +213,12 @@ export default function ScanRecordsPage() {
                       {r.is_walk_in && <span className="badge-yellow ml-1 text-xs">Mengganti</span>}
                     </td>
                     <td className="text-xs text-gray-600 dark:text-slate-300 max-w-40 truncate">
-                      {r.event?.perayaan || r.event?.nama_event || '—'}
+                      {r.event?.perayaan || r.event?.nama_event || '—'} {r.duty_slot && '· Misa '+r.duty_slot}
                     </td>
                     <td className="text-xs text-gray-500 dark:text-slate-300">{r.scanner?.nama_panggilan || '—'}</td>
                     <td>
                       <span className={`badge text-xs ${r.qr_version === 'legacy' ? 'badge-yellow' : 'badge-gray'}`}>
-                        {r.qr_version === 'legacy' ? 'Lama' : 'Baru'}
+                        {r.input_method || (r.qr_version === 'legacy' ? 'Lama' : '—')}
                       </span>
                     </td>
                     <td>
@@ -245,18 +233,11 @@ export default function ScanRecordsPage() {
                     {isPengurus && (
                       <td>
                         <div className="flex items-center gap-1">
-                          {r.is_anomaly && <>
+                          {r.is_anomaly && !r.anomaly_review_status && <>
                             <button onClick={() => reviewAnomaly(r, 'approved')} className="btn-ghost text-xs">Setujui</button>
                             <button onClick={() => reviewAnomaly(r, 'rejected')} className="btn-ghost text-xs">Tolak</button>
                           </>}
-                          {!r.is_anomaly && <button onClick={() => setEditRecord({ ...r })}
-                            className="btn-ghost p-1 text-blue-500 hover:bg-blue-50" title="Edit scan record">
-                            <Edit2 size={13}/>
-                          </button>}
-                          {!r.is_anomaly && <button onClick={() => deleteRecord(r.id, r.user?.nama_panggilan)}
-                            className="btn-ghost p-1 text-red-400 hover:bg-red-50" title="Hapus">
-                            <Trash2 size={13}/>
-                          </button>}
+                          {r.duty_slot && (!r.is_anomaly || r.anomaly_review_status==='approved') && <button onClick={()=>reviewAnomaly(r,'rejected')} className="btn-ghost text-xs">Batalkan dengan alasan</button>}
                         </div>
                       </td>
                     )}
@@ -280,67 +261,6 @@ export default function ScanRecordsPage() {
           </div>
         )}
       </div>
-      {/* ── Edit Scan Record Modal ─────────────────────── */}
-      {editRecord && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-2xl p-6 max-w-md w-full shadow-2xl">
-            <div className="flex items-center justify-between mb-4">
-              <h3 className="font-bold text-gray-900">Edit Scan Record</h3>
-              <button onClick={() => setEditRecord(null)} className="btn-ghost p-1"><X size={18}/></button>
-            </div>
-
-            {/* Info */}
-            <div className="bg-gray-50 rounded-xl p-3 mb-4 text-sm">
-              <p><strong>Anggota:</strong> {editRecord.user?.nama_panggilan} (@{editRecord.user?.nickname})</p>
-              <p><strong>Waktu:</strong> {new Date(editRecord.timestamp).toLocaleString('id-ID')}</p>
-              <p><strong>Event:</strong> {editRecord.event?.perayaan || '—'}</p>
-            </div>
-
-            <div className="space-y-3">
-              <div>
-                <label className="label text-xs">Tipe Scan</label>
-                <select className="input" value={editRecord.scan_type}
-                  onChange={e => setEditRecord((r: any) => ({...r, scan_type: e.target.value, is_walk_in: e.target.value.includes('walkin')}))}>
-                  <option value="tugas">Tugas</option>
-                  <option value="latihan">Latihan</option>
-                  <option value="walkin_tugas">Mengganti Tugas</option>
-                  <option value="walkin_latihan">Mengganti Latihan</option>
-                </select>
-              </div>
-              <div>
-                <label className="label text-xs">Alasan Mengganti (opsional)</label>
-                <input className="input" value={editRecord.walkin_reason || ''}
-                  placeholder="Menggantikan / Sukarela / Lainnya"
-                  onChange={e => setEditRecord((r: any) => ({...r, walkin_reason: e.target.value}))}/>
-              </div>
-              <div className="flex items-center gap-3">
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input type="checkbox" checked={editRecord.is_anomaly} disabled readOnly />
-                  <span className="text-sm">Tandai sebagai anomali</span>
-                </label>
-              </div>
-              {editRecord.is_anomaly && (
-                <div>
-                  <label className="label text-xs">Alasan Anomali</label>
-                  <input className="input" value={editRecord.anomaly_reason || ''} readOnly
-                    placeholder="Misal: MyID tidak cocok, Scan di luar jadwal..."
-                    onChange={e => setEditRecord((r: any) => ({...r, anomaly_reason: e.target.value}))}/>
-                </div>
-              )}
-            </div>
-
-            <div className="flex gap-3 mt-5">
-              <button onClick={saveEdit} disabled={editSaving}
-                className="btn-primary flex-1 gap-2">
-                <Save size={15}/> {editSaving ? 'Menyimpan...' : 'Simpan Perubahan'}
-              </button>
-              <button onClick={() => setEditRecord(null)} className="btn-secondary flex-1">
-                Batal
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

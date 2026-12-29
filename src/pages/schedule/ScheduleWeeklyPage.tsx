@@ -306,20 +306,18 @@ export default function ScheduleWeeklyPage() {
     const hp   = found ? (found.hp_anak || found.hp_ortu || '') : '';
     const nama = found ? (found.nama_panggilan || nick) : nick;
     setEditPicSlots(prev => prev.map(p =>
-      p.slot === slot && p.urutan === urutan ? { ...p, nama, hp } : p
+      p.slot === slot && p.urutan === urutan ? { ...p, nama, hp, account_id: found?.id } : p
     ));
   }
   async function savePicInline(eventId: string) {
     setSavingPic(true);
     try {
-      await supabase.from('event_pics').delete().eq('event_id', eventId);
-      const toInsert = editPicSlots.filter(p => p.nama?.trim());
-      if (toInsert.length) {
-        const { error } = await supabase.from('event_pics').insert(
-          toInsert.map(p => ({ event_id: eventId, slot: p.slot, nama: p.nama, hp: p.hp || null, urutan: p.urutan }))
-        );
-        if (error) throw error;
-      }
+      const pics = editPicSlots.filter(p => p.nama?.trim());
+      if (pics.some(p => !p.account_id)) throw new Error('Pilih ulang akun PIC untuk setiap jam.');
+      const { error: picError } = await supabase.rpc('assign_slot_pics', {
+        p_event: eventId, p_rows: pics.map(({ slot, urutan, account_id }) => ({ slot, urutan, account_id })),
+      });
+      if (picError) throw picError;
       await loadEvents();
       setEditPicEventId(null);
       setEditPicSlots([]);

@@ -26,7 +26,7 @@ export function useWeeklySchedule() {
         id, nama_event, tipe_event, tanggal_tugas, tanggal_latihan, latihan_hari_alt,
         perayaan, warna_liturgi, jumlah_misa, jumlah_petugas, tanpa_latihan,
         status_event, is_draft, published_at, draft_note, is_misa_besar, major_mass_series_id, latihan_times, min_sesi_latihan,
-        event_pics(id, slot, nama, hp, urutan),
+        event_pics(id, account_id, slot, nama, hp, urutan),
         event_pelatih(id, nama, urutan),
         event_latihan(id, tanggal, jam, lokasi, catatan),
         assignments(id, slot_number, position, user_id,

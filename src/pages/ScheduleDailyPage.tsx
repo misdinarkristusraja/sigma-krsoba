@@ -373,12 +373,8 @@ export function ScheduleDailyPage() {
     if (!editModal || !editPicId) return;
     const user = picUsers.find((u: any) => u.id === editPicId);
     if (!user) return;
-    await supabase.from('event_pics').delete().eq('event_id', editModal.ev.id).eq('slot', 1);
-    const { error } = await supabase.from('event_pics').insert({
-      event_id: editModal.ev.id, slot: 1,
-      nama:     user.nama_panggilan,
-      hp:       user.hp_anak || user.hp_ortu || null,
-      urutan:   1,
+    const { error } = await supabase.rpc('assign_slot_pics', {
+      p_event: editModal.ev.id, p_rows: [{slot:1, urutan:1, account_id:user.id}],
     });
     if (error) { toast.error(error.message); return; }
     setEditModal(m => m ? { ...m, pic: { slot: 1, nama: user.nama_panggilan, hp: user.hp_anak || user.hp_ortu || null } } : null);
@@ -388,7 +384,8 @@ export function ScheduleDailyPage() {
 
   async function removePIC() {
     if (!editModal) return;
-    await supabase.from('event_pics').delete().eq('event_id', editModal.ev.id).eq('slot', 1);
+    const { error } = await supabase.rpc('assign_slot_pics', { p_event:editModal.ev.id, p_rows:[] });
+    if (error) { toast.error(error.message); return; }
     setEditModal(m => m ? { ...m, pic: null } : null);
     toast.success('PIC dihapus');
   }
@@ -601,12 +598,10 @@ export function ScheduleDailyPage() {
         if (pengurusPool?.length) {
           const pic = pengurusPool[picIdx % pengurusPool.length];
           picIdx++;
-          await supabase.from('event_pics').insert({
-            event_id: ev.id, slot: 1,
-            nama:     pic.nama_panggilan,
-            hp:       pic.hp_anak || pic.hp_ortu || null,
-            urutan:   1,
+          const { error: picError } = await supabase.rpc('assign_slot_pics', {
+            p_event: ev.id, p_rows: [{slot:1, urutan:1, account_id:pic.id}],
           });
+          if (picError) throw picError;
         }
         created++;
       }

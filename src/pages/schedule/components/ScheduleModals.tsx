@@ -240,7 +240,7 @@ function PicSlotEditor({ slot, slotLabel, pics, setPics, picOptions }: {
     const hp = found ? (found.hp_anak || found.hp_ortu || '') : '';
     const nama = found ? (found.nama_panggilan || nick) : nick;
     setPics(prev => prev.map(p =>
-      p.slot === slot && p.urutan === urutan ? { ...p, nama, hp } : p
+      p.slot === slot && p.urutan === urutan ? { ...p, nama, hp, account_id: found?.id } : p
     ));
   }
 
@@ -441,15 +441,12 @@ export function EditEventModal({ editEvent, setEditEvent, picOptions, loadEvents
       }
       // Save PICs first (before saveEditEvent unmounts modal via setEditEvent(null))
       const eventId = editEvent.id;
-      const { error: deleteError } = await supabase.from('event_pics').delete().eq('event_id', eventId);
-      if (deleteError) throw deleteError;
-      const toInsert = localPics.filter(p => p.nama && p.nama.trim());
-      if (toInsert.length) {
-        const { error: picErr } = await supabase.from('event_pics').insert(
-          toInsert.map(p => ({ event_id: eventId, slot: p.slot, nama: p.nama, hp: p.hp || null, urutan: p.urutan }))
-        );
-        if (picErr) throw picErr;
-      }
+      const pics = localPics.filter(p => p.nama?.trim());
+      if (pics.some(p => !p.account_id)) throw new Error('Pilih ulang akun PIC untuk setiap jam.');
+      const { error: picError } = await supabase.rpc('assign_slot_pics', {
+        p_event: eventId, p_rows: pics.map(({ slot, urutan, account_id }) => ({ slot, urutan, account_id })),
+      });
+      if (picError) throw picError;
       // Then save event fields + close modal
       await saveEditEvent(fields);
       toast.success('Disimpan!');

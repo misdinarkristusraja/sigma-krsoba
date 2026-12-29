@@ -17,7 +17,7 @@ import toast from 'react-hot-toast';
 
 // ─── Konstanta ──────────────────────────────────────────────
 const AUTO_RETURN_SEC  = 4;
-const SCAN_COOLDOWN_MS = 60 * 60 * 1000; // anti-duplikat 60 menit
+
 
 function dutyWindows(events: any[], dates: string[]) {
   return events.flatMap(event => massSlots(event)
@@ -81,6 +81,7 @@ export default function ScanPage() {
   } | null>(null);
 
   // Form state di dalam override panel
+  const [ovSlot, setOvSlot] = useState(0);
   const [ovEventId,        setOvEventId]        = useState('');
   const [ovDatetime,       setOvDatetime]       = useState(''); // "YYYY-MM-DDTHH:mm" WIB
   const [ovReason,         setOvReason]         = useState('');
@@ -218,7 +219,7 @@ export default function ScanPage() {
       showResult({ status:'error', message:`${member.nama_panggilan} sedang disuspend.`, member }); return;
     }
 
-    const isAnomaly = member.myid !== parsed.myid?.toUpperCase();
+    const isAnomaly = !parsed.myid || member.myid?.toUpperCase() !== parsed.myid.toUpperCase();
 
     // 3. Cari semua event relevan hari ini (tanggal_tugas, tanggal_latihan hari ini, atau besok untuk Slot 1 Sabtu)
     const scannedAt = new Date();
@@ -262,10 +263,9 @@ export default function ScanPage() {
       const msg = `Tidak ada event hari ini (${today}).`;
       const { data: recentEvents } = await supabase
         .from('events')
-        .select('id, nama_event, perayaan, tipe_event, tanggal_tugas, tanggal_latihan')
+        .select('id, nama_event, perayaan, tipe_event, tanggal_tugas, tanggal_latihan, jumlah_misa, draft_note')
         .not('is_draft', 'eq', true)
-        .order('tanggal_tugas', { ascending: false })
-        .limit(20);
+        .lte('tanggal_tugas', following).order('tanggal_tugas', { ascending: false }).limit(60);
       openOverride({ member, parsed, raw, isAnomaly, events: recentEvents ?? [], reason: msg });
       return;
     }
@@ -303,7 +303,7 @@ export default function ScanPage() {
     const dutyOptions = matches.map(match => ({
       label: (match.event.perayaan || match.event.nama_event) + ' · ' + match.label,
       save: () => saveScanRecord({
-        member, parsed, eventId: match.event.id, assignmentId: match.assignmentId,
+        member, parsed, eventId: match.event.id, slot: match.slot, assignmentId: match.assignmentId,
         isAnomaly: match.isSwapReplace ? false : isAnomaly,
         isWalkIn: match.isSwapReplace,
         walkInReason: match.isSwapReplace ? 'Pengganti resmi (swap disetujui)' : null,
@@ -312,7 +312,7 @@ export default function ScanPage() {
       }),
     }));
 
-    if (trainingCandidates.length) {
+    if (trainingOnly && trainingCandidates.length) {
       const candidates = trainingCandidates;
       const trainingEventIds = [...new Set(candidates.map(candidate => candidate.eventId))];
       const { data: assignments, error: assignmentError } = await supabase.from('assignments')
@@ -334,7 +334,7 @@ export default function ScanPage() {
       return;
     }
 
-    if (dutyOptions.length > 1) {
+    if (dutyOptions.length > 1 || (active.length > 1 && dutyOptions.length === 1)) {
       setScanChoice({ name: member.nama_panggilan, options: dutyOptions });
       return;
     }
@@ -375,59 +375,17 @@ export default function ScanPage() {
   }
 
   // ── Simpan scan record ─────────────────────────────────────
-  async function saveScanRecord({ member, parsed, eventId, assignmentId, isAnomaly, isWalkIn, walkInReason, raw, activeWindows, isAdminOverride, forceScanType, forceNoAnomaly }: any) {
-    const scanType = forceScanType ?? (
-      parsed.type === 'latihan'
-        ? (isWalkIn ? 'walkin_latihan' : 'latihan')
-        : (isWalkIn ? 'walkin_tugas'   : 'tugas')
-    );
-    const since = new Date(Date.now() - SCAN_COOLDOWN_MS).toISOString();
-    const scanTypes = scanType.includes('latihan') ? ['latihan', 'walkin_latihan'] : ['tugas', 'walkin_tugas'];
-    const { data: dupe, error: duplicateError } = await supabase.from('scan_records')
-      .select('id').eq('user_id', member.id).eq('event_id', eventId)
-      .in('scan_type', scanTypes).gte('timestamp', since).limit(1).maybeSingle();
-    if (duplicateError) { showResult({ status:'error', message:'Gagal memeriksa scan sebelumnya.', member }); return; }
-    if (dupe) { showResult({ status:'warning', message:`${member.nama_panggilan} sudah discan untuk acara ini.`, member }); return; }
-    // forceNoAnomaly: walk-in latihan tidak dianggap anomali
-    const effectiveAnomaly = forceNoAnomaly ? false : (isAnomaly || isAdminOverride);
-
-    const { error } = await supabase.from('scan_records').insert({
-      user_id:         member.id,
-      event_id:        eventId || null,
-      scanner_user_id: profile?.id,
-      scan_type:       scanType,
-      is_walk_in:      isWalkIn,
-      walkin_reason:   walkInReason,
-      timestamp:       new Date().toISOString(),
-      qr_version:      parsed.version || 'new',
-      raw_qr_value:    raw,
-      is_anomaly:      effectiveAnomaly,
-      anomaly_reason:  isAdminOverride
-        ? `Admin override: ${walkInReason||'manual'}`
-        : (isAnomaly && !forceNoAnomaly) ? 'MyID tidak cocok' : null,
+  async function saveScanRecord({ member, parsed, eventId, slot, assignmentId, activeWindows, forceScanType }: any) {
+    const { data, error } = await supabase.rpc('record_duty', {
+      p_event:eventId, p_slot:slot, p_member:member.id, p_method:'qr',
+      p_card:parsed.myid || null, p_assignment:assignmentId,
     });
-
-    if (error) {
-      console.warn('[scan] Penyimpanan presensi gagal', error.code);
-      showResult({ status:'error', message:'Gagal simpan: '+error.message }); return;
-    }
-
-    showResult({
-      status: (effectiveAnomaly && !isAdminOverride) ? 'warning' : 'success',
-      message: isAdminOverride
-        ? `✓ Override admin — ${member.nama_panggilan} (dicatat manual)`
-        : (isAnomaly && !forceNoAnomaly)
-        ? `✓ Scan disimpan (anomali MyID) — ${member.nama_panggilan}`
-        : scanType === 'walkin_latihan'
-        ? `✓ ${member.nama_panggilan} — Mengganti Latihan`
-        : `✓ ${member.nama_panggilan} — ${scanType === 'latihan' ? 'Latihan' : 'Tugas'}`,
-      member, scanType,
-      isLegacy: parsed.version === 'legacy',
-      activeWindows,
-    });
+    if (error) { showResult({status:'error', message:error.message, member}); return; }
+    const message = data.duplicate ? 'Sudah tercatat' : data.pending ? 'Menunggu pemeriksaan PIC' : 'Tugas tercatat';
+    showResult({ status: data.pending || data.duplicate ? 'warning' : 'success',
+      message: member.nama_panggilan + ' · ' + message, member, scanType:forceScanType, activeWindows });
   }
 
-  // ── Buka override panel (ganti setPendingOverride lama) ────
   function openOverride(opts: {
     member: any; parsed: any; raw: string; isAnomaly: boolean;
     events: any[]; reason: string;
@@ -436,7 +394,7 @@ export default function ScanPage() {
     const nowWIB = new Date(Date.now() + 7 * 3600 * 1000);
     const localStr = nowWIB.toISOString().slice(0, 16); // "YYYY-MM-DDTHH:mm"
     setOverride(opts);
-    setOvEventId('');
+    setOvEventId(''); setOvSlot(0);
     setOvDatetime(localStr);
     setOvReason('');
     setOvCustom('');
@@ -451,10 +409,10 @@ export default function ScanPage() {
     let cancelled = false;
     setUnscannedMembers([]);
     setOvReplacedUserId(null);
-    if (!ovEventId || !override) return;
+    if (!ovEventId || !ovSlot || !override) return;
     supabase.from('assignments')
       .select('user_id, slot_number, users(id, nama_panggilan, lingkungan)')
-      .eq('event_id', ovEventId)
+      .eq('event_id', ovEventId).eq('slot_number',ovSlot)
       .then(({ data, error }: any) => {
         if (cancelled) return;
         if (error) { toast.error('Gagal memuat petugas acara.'); return; }
@@ -466,7 +424,7 @@ export default function ScanPage() {
         })));
       });
     return () => { cancelled = true; };
-  }, [ovEventId, override]);
+  }, [ovEventId, ovSlot, override]);
 
   // ── Konfirmasi override ─────────────────────────────────────
   async function doOverride(customReasonStr?: string, customReplacedId?: string) {
@@ -474,7 +432,7 @@ export default function ScanPage() {
     const finalReason = customReasonStr || (ovReason === 'Lainnya...' ? ovCustom.trim() : ovReason);
     if (!finalReason) { toast.error('Pilih atau isi alasan override'); return; }
     const event = override.events.find(candidate => candidate.id === ovEventId);
-    if (!event) { toast.error('Pilih acara yang sesuai.'); return; }
+    if (!event || !ovSlot) { toast.error('Pilih acara dan jam misa.'); return; }
 
     setOvSubmitting(true);
 
@@ -488,36 +446,20 @@ export default function ScanPage() {
     }
 
     const { member, parsed, raw } = override;
-    const scanType = 'walkin_tugas';
-    const auditReason = `Override oleh ${profile?.nama_panggilan} (${profile?.role}): ${finalReason}`;
-    const replacedId = customReplacedId || ovReplacedUserId;
-
-    const { error } = await supabase.from('scan_records').insert({
-      user_id:          member.id,
-      event_id:         ovEventId,
-      scanner_user_id:  profile?.id,
-      scan_type:        scanType,
-      is_walk_in:       true,
-      walkin_reason:    finalReason,
-      replaced_user_id: replacedId || null,
-      timestamp,
-      qr_version:       parsed?.version === 'legacy' ? 'legacy' : 'new',
-      raw_qr_value:     raw || member.myid || '',
-      is_anomaly:       true,
-      anomaly_reason:   auditReason,
+    const manual = raw.startsWith('manual:');
+    const { data, error } = await supabase.rpc('record_duty', {
+      p_event:ovEventId, p_slot:ovSlot, p_member:member.id, p_time:timestamp,
+      p_method:manual ? 'manual' : 'qr', p_reason:finalReason,
+      p_card:manual ? null : parsed.myid || null,
+      p_replaced:customReplacedId || (overrideTab === 'substitusi' ? ovReplacedUserId : null),
     });
-
     setOvSubmitting(false);
     if (error) { toast.error('Gagal simpan: ' + error.message); return; }
 
     setOverride(null);
-    showResult({
-      status:  'warning',
-      message: `✓ ${member.nama_panggilan} · ${event.perayaan || event.nama_event}\n${finalReason}`,
-      member,
-      scanType,
-      isOverride: true,
-    });
+    showResult({status:data.pending || data.duplicate ? 'warning' : 'success',
+      message:member.nama_panggilan + ' · ' + (data.duplicate ? 'Sudah tercatat' : data.pending ? 'Menunggu pemeriksaan PIC' : 'Hadir'),
+      member, scanType:'tugas', activeWindows:[event.nama_event + ' · Misa ' + ovSlot]});
   }
 
   // ── Show result + auto-return ──────────────────────────────
@@ -569,10 +511,9 @@ export default function ScanPage() {
     // Ambil event kandidat terbaru
     const { data: recentEvents } = await supabase
       .from('events')
-      .select('id, nama_event, perayaan, tipe_event, tanggal_tugas, tanggal_latihan')
+      .select('id, nama_event, perayaan, tipe_event, tanggal_tugas, tanggal_latihan, jumlah_misa, draft_note')
       .not('is_draft', 'eq', true)
-      .order('tanggal_tugas', { ascending: false })
-      .limit(20);
+      .lte('tanggal_tugas', nextDate(jakartaDate(new Date()))).order('tanggal_tugas', { ascending: false }).limit(60);
 
     openOverride({
       member,
@@ -769,7 +710,7 @@ export default function ScanPage() {
                   <select
                     className="w-full bg-gray-800 text-white rounded-xl px-3 py-2.5 text-sm border border-gray-700 focus:border-brand-500 focus:outline-none appearance-none pr-8"
                     value={ovEventId}
-                    onChange={e => setOvEventId(e.target.value)}
+                    onChange={e => { setOvEventId(e.target.value); setOvSlot(0); setOvReason(''); }}
                   >
                     <option value="">— Pilih event —</option>
                     {override.events.map((ev: any) => (
@@ -782,6 +723,13 @@ export default function ScanPage() {
                 </div>
               </div>
 
+              <select className="w-full rounded-xl bg-gray-800 text-white p-3" aria-label="Jam misa" value={ovSlot}
+                onChange={e => {setOvSlot(Number(e.target.value)); setOvReason('');}}>
+                <option value={0}>Pilih jam misa</option>
+                {overrideEvent && massSlots(overrideEvent).map(s => <option key={s.slot} value={s.slot} disabled={!s.jam}>
+                  {s.tanggal} · {s.jam || 'Periksa jadwal'} WIB · Misa {s.slot}
+                </option>)}
+              </select>
               {/* Waktu scan (bisa diubah ke waktu asli) */}
               <div>
                 <label className="text-gray-400 text-xs mb-1 flex items-center gap-1">
@@ -932,7 +880,7 @@ export default function ScanPage() {
             <div className="mt-4 space-y-2">
               <button
                 onClick={() => doOverride()}
-                disabled={ovSubmitting || !ovEventId || !ovReason || (ovReason === 'Lainnya...' && !ovCustom.trim())}
+                disabled={ovSubmitting || !ovEventId || !ovSlot || !ovReason || (ovReason === 'Lainnya...' && !ovCustom.trim())}
                 className="w-full py-3 bg-brand-800 hover:bg-brand-700 disabled:opacity-40 text-white rounded-xl text-sm font-semibold transition-colors flex items-center justify-center gap-2"
               >
                 {ovSubmitting
