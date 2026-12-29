@@ -1,3 +1,7 @@
+import {attendanceSummary} from '../lib/attendanceSummary';
+import {fetchAllPages} from '../lib/pagination';
+import {periodStart} from '../lib/servicePeriod';
+import {jakartaDate} from '../lib/jakartaDate';
 import React, { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { supabase } from '../lib/supabase';
@@ -49,34 +53,16 @@ export default function MyGrowthPage() {
     if (!profile) return;
     setLoading(true);
     try {
-      // 1. Fetch completed assignments count
-      const { count: completedCount } = await supabase
-        .from('assignments')
-        .select('*', { count: 'exact', head: true })
-        .eq('user_id', profile.id);
-
-      const count = completedCount || 0;
-      setTotalCompleted(count);
-      setTier(getServiceTier(count));
-
-      // 2. Fetch scan records for attendance metrics
-      const { data: scanRecs } = await supabase
-        .from('scan_records')
-        .select('scan_type, event_id, latihan_id')
-        .eq('user_id', profile.id);
-
-      const scanList = (scanRecs || []) as any[];
-      const scannedAssignments = scanList.filter(s => s.scan_type === 'tugas' || s.scan_type === 'walkin_tugas').length;
-      const scannedTrainings = scanList.filter(s => s.scan_type === 'latihan' || s.scan_type === 'walkin_latihan').length;
-
-      // 3. Fetch unique event types served
-      const { data: eventsData } = await supabase
-        .from('assignments')
-        .select('events(tipe_event)')
-        .eq('user_id', profile.id);
-
-      const eventTypesSet = new Set((eventsData || []).map((a: any) => a.events?.tipe_event).filter(Boolean));
-
+      const evidence=await fetchAllPages<any>((a,b)=>(supabase as any).from('rekap_poin_acara')
+        .select('service_date,is_hadir_tugas,is_hadir_latihan,is_dijadwalkan,kondisi,sessions_required,events!inner(is_draft,tipe_event)')
+        .eq('user_id',profile.id).eq('events.is_draft',false).gte('service_date',periodStart()).lte('service_date',jakartaDate(new Date()))
+        .order('event_id').range(a,b));
+      const summary=attendanceSummary(evidence);
+      setTotalCompleted(summary.duties);
+      setTier(getServiceTier(summary.duties));
+      const scannedAssignments=evidence.filter(r=>r.is_dijadwalkan && r.is_hadir_tugas).length;
+      const scannedTrainings=summary.trainings;
+      const eventTypesSet=new Set(evidence.filter(r=>r.is_hadir_tugas).map(r=>r.events.tipe_event));
       // 4. Fetch claimed swaps count
       const { count: claimedCount } = await supabase
         .from('swap_requests')
@@ -100,9 +86,9 @@ export default function MyGrowthPage() {
 
       // Calculate Radar metrics
       const metrics = calculateRadarMetrics({
-        totalAssignments: Math.max(count, scannedAssignments),
+        totalAssignments: evidence.filter(r=>r.is_dijadwalkan && r.kondisi!=='K5' && (r.is_hadir_tugas || r.kondisi)).length,
         scannedAssignments,
-        totalTrainings: 10, // benchmark standard trainings
+        totalTrainings: evidence.filter(r=>r.sessions_required>0 && (r.is_dijadwalkan || r.is_hadir_latihan)).length,
         scannedTrainings,
         uniqueEventTypes: eventTypesSet.size,
         claimedSwapsCount: claimedCount || 0,

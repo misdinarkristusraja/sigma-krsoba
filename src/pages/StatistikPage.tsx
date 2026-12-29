@@ -1,3 +1,8 @@
+import {attendanceSummary} from '../lib/attendanceSummary';
+import {fetchAllPages} from '../lib/pagination';
+import {periodStart} from '../lib/servicePeriod';
+import {jakartaDate} from '../lib/jakartaDate';
+import toast from 'react-hot-toast';
 import React, { useState, useEffect, useCallback } from 'react';
 import { supabase as supabaseTyped } from '../lib/supabase';
 const supabase = supabaseTyped as any;
@@ -35,35 +40,29 @@ export default function StatistikPage() {
   const [detail,    setDetail]   = useState<Record<string,any>>({});    // { userId: detailData }
 
   const load = useCallback(async () => {
-    setLoading(true);
+    setLoading(true); setStats({});
+    try {
 
     // 1. Semua anggota aktif
     const { data: users } = await supabase
       .from('users')
       .select('id, nickname, nama_panggilan, lingkungan, pendidikan, is_tarakanita, role, status')
       .in('status', ['Active', 'Retired'])
-      .in('role', ['Misdinar_Aktif','Misdinar_Retired'])
+      .in('role', ['Misdinar_Aktif','Misdinar_Retired','Pengurus'])
       .order('nama_panggilan');
 
-    // 2. Rekap poin mingguan semua
-    const { data: rekap } = await supabase
-      .from('rekap_poin_acara')
-      .select('user_id, kondisi, poin, week_start, is_dijadwalkan, is_hadir_tugas, is_hadir_latihan, is_walk_in');
-
-    // 3. Assignments semua
-    const { data: assigns } = await supabase
-      .from('assignments')
-      .select('user_id, slot_number, event_id');
-
-    // 4. Swap requests (sebagai requester)
-    const { data: swaps } = await supabase
-      .from('swap_requests')
-      .select('requester_id, status, pengganti_id');
-
-    // 5. Poin bonus
-    const { data: bonuses } = await supabase
-      .from('poin_bonus')
-      .select('user_id, poin');
+    const today=jakartaDate(new Date());
+    const [rekap,allAssignments,swaps,bonuses]=await Promise.all([
+      fetchAllPages<any>((a,b)=>supabase.from('rekap_poin_acara')
+        .select('*,service_date,events!inner(is_draft)').eq('events.is_draft',false)
+        .gte('service_date',periodStart()).lte('service_date',today).order('event_id').order('user_id').range(a,b)),
+      fetchAllPages<any>((a,b)=>supabase.from('assignments').select('user_id,slot_number,event_id').order('id').range(a,b)),
+      fetchAllPages<any>((a,b)=>supabase.from('swap_requests').select('requester_id,status,pengganti_id')
+        .gte('created_at',periodStart()+'T00:00:00+07:00').order('id').range(a,b)),
+      fetchAllPages<any>((a,b)=>supabase.from('poin_bonus').select('user_id,poin').gte('tanggal',periodStart()).lte('tanggal',today).order('id').range(a,b))
+    ]);
+    const ids=new Set(rekap.map(r=>r.event_id+'/'+r.user_id));
+    const assigns=allAssignments.filter(a=>ids.has(a.event_id+'/'+a.user_id));
 
     // Build bonus map
     const bonusMap: Record<string, number> = {};
@@ -112,13 +111,13 @@ export default function StatistikPage() {
         swapPending:    userSwaps.filter((s: any) => ['Pending','Offered'].includes(s.status)).length,
         penggantiCount: penggantiOf.length,
         pctDijadwalkan: dijadwalkan && userRekap.length ? Math.round(dijadwalkan / userRekap.length * 100) : 0,
-        pctHadirTugas:  hadirTugas && dijadwalkan ? Math.round(hadirTugas / dijadwalkan * 100) : 0,
+        pctHadirTugas:  attendanceSummary(userRekap).rate,
       };
     }
 
     setMembers(users || []);
     setStats(statsMap);
-    setLoading(false);
+    } catch { toast.error('Statistik belum lengkap. Coba lagi.'); } finally {setLoading(false);}
   }, []);
 
   useEffect(() => { load(); }, [load]);
@@ -183,7 +182,7 @@ export default function StatistikPage() {
         Nama: u.nama_panggilan, Nickname: u.nickname, Lingkungan: u.lingkungan,
         'Total Poin': s.totalPoin,
         'Total Minggu': s.totalMinggu, 'Dijadwalkan': s.dijadwalkan,
-        '% Dijadwalkan': s.pctDijadwalkan + '%', '% Hadir Tugas': s.pctHadirTugas + '%',
+        '% Dijadwalkan': s.pctDijadwalkan + '%', '% Hadir Tugas': s.pctHadirTugas==null?'—':s.pctHadirTugas+'%',
         'K1': s.kondisiCounts?.K1,
         'K2a': s.kondisiCounts?.K2a, 'K2b': s.kondisiCounts?.K2b,
         'K3a': s.kondisiCounts?.K3a, 'K3b': s.kondisiCounts?.K3b, 'K3c': s.kondisiCounts?.K3c,
@@ -314,7 +313,7 @@ export default function StatistikPage() {
                         <div className="text-gray-400">{s.dijadwalkan}/{s.totalMinggu}</div>
                       </td>
                       <td className="text-center">
-                        <div className="font-semibold">{s.pctHadirTugas}%</div>
+                        <div className="font-semibold">{s.pctHadirTugas==null?'—':s.pctHadirTugas+'%'}</div>
                         <div className="text-gray-400">{s.hadirTugas}/{s.dijadwalkan || 0}</div>
                       </td>
                       <td className="text-center text-gray-600">

@@ -1,4 +1,5 @@
 import { fetchAllPages } from '../lib/pagination';
+import {attendanceSummary} from '../lib/attendanceSummary';
 import { recapStart } from '../lib/servicePeriod';
 import { jakartaDate } from '../lib/jakartaDate';
 import React, { useState, useEffect, useCallback } from 'react';
@@ -247,9 +248,7 @@ export default function RecapPage() {
     ['K1','K2a','K2b','K3a','K3b','K3c','K4a','K4c','K5','K6'].map(k => [k, rekapMinggu.filter((r: any)=>r.kondisi===k).length])
   );
 
-  const attendanceRate = rawRekap && rawRekap.jadwal > 0
-    ? Math.round((rekapMinggu.filter(r => r.is_dijadwalkan && r.is_hadir_tugas).length / rawRekap.jadwal) * 100)
-    : null;
+  const attendanceRate = attendanceSummary(rekapMinggu).rate;
 
   const dimensions = {wilayah:'Wilayah',lingkungan:'Lingkungan',role:'Peran',status_jadwal:'Kesiapan'};
   const filteredAll = allRekap
@@ -271,16 +270,16 @@ export default function RecapPage() {
     }
     downloadCSV(
       rekapMinggu.map(r => ({
-        minggu_mulai: r.week_start, minggu_selesai: r.week_end,
+        id_acara:r.event_id, tanggal:r.event_date, acara:r.event_name, minggu_mulai: r.week_start, minggu_selesai: r.week_end,
         kondisi: r.kondisi, kondisi_label: KONDISI_INFO[r.kondisi]?.label,
         dijadwalkan: r.is_dijadwalkan?'Ya':'Tidak',
         hadir_tugas: r.is_hadir_tugas?'Ya':'Tidak',
         hadir_latihan: r.sessions_required === 0 ? 'Tidak ada latihan' : r.is_hadir_latihan ? 'Ya' : 'Tidak',
         walk_in: r.is_walk_in?'Ya':'Tidak',
       })),
-      ['minggu_mulai','minggu_selesai','kondisi','kondisi_label','dijadwalkan','hadir_tugas','hadir_latihan','walk_in']
+      ['id_acara','tanggal','acara','minggu_mulai','minggu_selesai','kondisi','kondisi_label','dijadwalkan','hadir_tugas','hadir_latihan','walk_in']
         .map(k => ({ key:k, label:k })),
-      `rekap-kehadiran-${profile?.nickname}-${Date.now()}.csv`
+      `rekap-kehadiran-${selUser || profile?.id}-${Date.now()}.csv`
     );
   }
 

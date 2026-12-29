@@ -2,7 +2,8 @@ import React, { useState, useCallback } from 'react';
 import { supabase as supabaseTyped } from '../lib/supabase';
 const supabase = supabaseTyped as any;
 import { useAuth } from '../contexts/AuthContext';
-import { formatDate } from '../lib/utils';
+import { attendanceSummary } from '../lib/attendanceSummary';
+import { downloadCSV, formatDate } from '../lib/utils';
 import { FileText, Download, RefreshCw, BarChart2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 
@@ -30,7 +31,7 @@ export default function LaporanPage() {
     const { data: members } = await supabase.from('users')
       .select('id, nama_panggilan, nickname, lingkungan, pendidikan')
       .eq('status','Active')
-      .in('role', ['Misdinar_Aktif','Misdinar_Retired'])
+      .in('role', ['Misdinar_Aktif','Misdinar_Retired','Pengurus'])
       .order('nama_panggilan');
 
     if (!members?.length) { setLoading(false); return; }
@@ -40,8 +41,8 @@ export default function LaporanPage() {
       const pageSize = 1000;
       for (let offset = 0; ; offset += pageSize) {
         const { data: page, error } = await supabase.from('rekap_poin_acara')
-          .select('event_id, user_id, poin, kondisi, week_start, events!inner(tanggal_tugas)')
-          .gte('events.tanggal_tugas', dateFrom).lte('events.tanggal_tugas', dateTo)
+          .select('event_id, user_id, poin, kondisi, week_start,service_date,is_dijadwalkan,is_hadir_tugas,is_hadir_latihan,is_walk_in,events!inner(tanggal_tugas,is_draft)')
+          .eq('events.is_draft',false).gte('service_date', dateFrom).lte('service_date', dateTo)
           .order('event_id').order('user_id').range(offset, offset + pageSize - 1);
         if (error) return { data: null, error };
         rows.push(...(page || []));
@@ -50,37 +51,17 @@ export default function LaporanPage() {
     }
 
     // Load all data for the month
-    const [{ data: assigns }, { data: scans }, { data: swaps }, { data: events }, { data: eventRecap, error: recapError }] = await Promise.all([
-      supabase.from('assignments').select('id, user_id, event_id, events(tanggal_tugas, tanggal_latihan, tipe_event, is_draft, perayaan)'),
-      supabase.from('scan_records').select('user_id, scan_type, timestamp, event_id')
-        .gte('timestamp', dateFrom + 'T00:00:00').lte('timestamp', dateTo + 'T23:59:59'),
-      supabase.from('swap_requests').select('requester_id, assignment_id, status'),
+    const [{ data: events, error: eventError }, { data: eventRecap, error: recapError }] = await Promise.all([
       supabase.from('events').select('id, perayaan, nama_event, tanggal_tugas, tanggal_latihan, tipe_event')
-        .gte('tanggal_tugas', dateFrom).lte('tanggal_tugas', dateTo).neq('tipe_event','Misa_Harian'),
+        .gte('tanggal_tugas', dateFrom).lte('tanggal_tugas', dateTo).eq('is_draft',false),
       loadEventRecap(),
     ]);
-    if (recapError) { toast.error('Gagal memuat rekap acara: ' + recapError.message); setLoading(false); return; }
-
-    // Build per-user stats
-    const aMap: Record<string,any[]> = {}, sMap: Record<string,any[]> = {}, swMap: Record<string,any[]> = {};
-    members.forEach((m: any) => { aMap[m.id] = []; sMap[m.id] = []; swMap[m.id] = []; });
-    (assigns||[]).filter((a: any) => a.events && !a.events.is_draft && a.events.tipe_event !== 'Misa_Harian').forEach((a: any) => {
-      if (aMap[a.user_id]) aMap[a.user_id].push({ event_id: a.event_id, assignment_id: a.id, tanggal_tugas: a.events.tanggal_tugas, tanggal_latihan: a.events.tanggal_latihan });
-    });
-    (scans||[]).forEach((s: any) => { if (sMap[s.user_id]) sMap[s.user_id].push(s); });
-    (swaps||[]).forEach((sw: any) => { if (swMap[sw.requester_id]) swMap[sw.requester_id].push(sw); });
-
-    const rows = members.map((m: any) => {
-      const replacedIds = new Set((swMap[m.id]||[]).filter((sw: any)=>sw.status==='Replaced'&&sw.assignment_id).map((sw: any)=>sw.assignment_id));
-      const activeAssigns = (aMap[m.id]||[]).filter((a: any) => !a.assignment_id || !replacedIds.has(a.assignment_id));
-      const jadwalBulanIni = activeAssigns.filter((a: any) => { const t = a.tanggal_tugas||a.tanggal_latihan; return t >= dateFrom && t <= dateTo; }).length;
-      const tugasScans  = (sMap[m.id]||[]).filter((s: any) => s.scan_type==='tugas' || s.scan_type==='walkin_tugas').length;
-      const latihanScans= (sMap[m.id]||[]).filter((s: any) => s.scan_type==='latihan' || s.scan_type==='walkin_latihan').length;
-      const walkIns     = (sMap[m.id]||[]).filter((s: any) => s.scan_type?.includes('walkin')).length;
-
+    if (recapError || eventError) { toast.error('Data laporan belum lengkap'); setLoading(false); return; }
+    const rows = members.map((m:any)=>{
       const eventRows = (eventRecap || []).filter((r: any) => r.user_id === m.id);
+      const {assigned:jadwalBulanIni,duties:tugasScans,trainings:latihanScans,walkIns}=attendanceSummary(eventRows);
       const kCounts: Record<string,any> = {};
-      ['K1','K2a','K2b','K3a','K3b','K3c','K4a','K4c','K6'].forEach((k: any) => { kCounts[k] = 0; });
+      ['K1','K2a','K2b','K3a','K3b','K3c','K4a','K4c','K5','K6'].forEach((k: any) => { kCounts[k] = 0; });
       let totalPoin = 0;
       eventRows.forEach((r: any) => {
         if (r.kondisi) { kCounts[r.kondisi] = (kCounts[r.kondisi]||0) + 1; totalPoin += r.poin||0; }
@@ -103,21 +84,16 @@ export default function LaporanPage() {
 
   function exportCSV() {
     if (!data) return;
-    const headers = ['Nama','Lingkungan','Poin','Jadwal','Tugas','Latihan','Mengganti','K1','K2a','K2b','K3a','K3b','K3c','K4a','K4c','K6'];
+    const headers = ['Nama','Lingkungan','Poin','Jadwal','Tugas','Latihan','Mengganti','K1','K2a','K2b','K3a','K3b','K3c','K4a','K4c','K5','K6'];
     const rows    = data.rows.map((r: any) => [
       r.nama_panggilan, r.lingkungan, r.totalPoin, r.jadwalBulanIni,
       r.tugasScans, r.latihanScans, r.walkIns,
       r.kCounts.K1, r.kCounts.K2a, r.kCounts.K2b,
       r.kCounts.K3a, r.kCounts.K3b, r.kCounts.K3c,
-      r.kCounts.K4a, r.kCounts.K4c, r.kCounts.K6,
+      r.kCounts.K4a, r.kCounts.K4c, r.kCounts.K5, r.kCounts.K6,
     ]);
-    const esc = (v: any) => `"${String(v||'').replace(/"/g,'""')}"`;
-    const csv = [headers.map(esc), ...rows.map((r: any)=>r.map(esc))].map((r: any)=>r.join(',')).join('\n');
-    const blob = new Blob(['\uFEFF'+csv], { type:'text/csv;charset=utf-8;' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `laporan-${MONTHS[month-1].toLowerCase()}-${year}.csv`;
-    a.click();
+    downloadCSV(rows.map((r:any[])=>Object.fromEntries(headers.map((key,i)=>[key,r[i]]))),
+      headers.map(key=>({key,label:key})), 'laporan-'+year+'-'+month+'.csv');
     toast.success('CSV laporan diunduh!');
   }
 
@@ -141,14 +117,14 @@ export default function LaporanPage() {
       <div className="card flex items-center gap-4 flex-wrap">
         <div className="flex items-center gap-2">
           <label className="text-sm font-medium text-gray-600">Bulan:</label>
-          <select className="input w-36" value={month} onChange={e=>setMonth(Number(e.target.value))}>
+          <select className="input w-36" disabled={loading} value={month} onChange={e=>{setData(null);setMonth(Number(e.target.value));}}>
             {MONTHS.map((m,i) => <option key={i} value={i+1}>{m}</option>)}
           </select>
         </div>
         <div className="flex items-center gap-2">
           <label className="text-sm font-medium text-gray-600">Tahun:</label>
-          <select className="input w-24" value={year} onChange={e=>setYear(Number(e.target.value))}>
-            {[2024,2025,2026,2027].map(y => <option key={y}>{y}</option>)}
+          <select className="input w-24" disabled={loading} value={year} onChange={e=>{setData(null);setYear(Number(e.target.value));}}>
+            {Array.from({length:Math.max(4,now.getFullYear()-2022)},(_,i)=>2024+i).map(y => <option key={y}>{y}</option>)}
           </select>
         </div>
         <button onClick={generate} disabled={loading}
@@ -210,7 +186,7 @@ export default function LaporanPage() {
                     <th className="text-cyan-600" title="Hadir Tugas swap (+2)">K3c</th>
                     <th className="text-teal-600" title="Hadir Latihan tidak terjadwal (+2)">K4a</th>
                     <th className="text-yellow-600" title="Hadir Latihan terjadwal (0)">K4c</th>
-                    <th className="text-red-600" title="Absen (-1)">K6</th>
+                    <th>K5</th><th className="text-red-600" title="Absen (-1)">K6</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -232,7 +208,7 @@ export default function LaporanPage() {
                       <td className="text-center">{(r.kCounts.K3c||0)>0?<span className="text-cyan-600 font-bold">{r.kCounts.K3c}</span>:'—'}</td>
                       <td className="text-center">{(r.kCounts.K4a||0)>0?<span className="text-teal-600 font-bold">{r.kCounts.K4a}</span>:'—'}</td>
                       <td className="text-center">{(r.kCounts.K4c||0)>0?<span className="text-yellow-600 font-bold">{r.kCounts.K4c}</span>:'—'}</td>
-                      <td className="text-center">{(r.kCounts.K6||0)>0?<span className="text-red-600 font-bold">{r.kCounts.K6}</span>:'—'}</td>
+                      <td>{r.kCounts.K5}</td><td className="text-center">{(r.kCounts.K6||0)>0?<span className="text-red-600 font-bold">{r.kCounts.K6}</span>:'—'}</td>
                     </tr>
                   ))}
                 </tbody>

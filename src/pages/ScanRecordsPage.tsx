@@ -20,7 +20,7 @@ export default function ScanRecordsPage() {
   const [records,  setRecords]  = useState<any[]>([]);
   const [loading,  setLoading]  = useState(true);
   const [search,   setSearch]   = useState('');
-  const [filter,   setFilter]   = useState({ scan_type: '', anomaly: '', date: '' });
+  const [filter,   setFilter]   = useState({ scan_type: '', anomaly: '', date: '',method:'',slot:'',mass:'' });
   const [page,     setPage]     = useState(0);
   const PAGE_SIZE = 50;
   const [revision,setRevision] = useState(0);
@@ -46,6 +46,8 @@ export default function ScanRecordsPage() {
         .range(offset,offset+499);
       if (filter.anomaly === 'pending') q=q.eq('is_anomaly',true).is('anomaly_review_status',null);
       if (['approved','rejected'].includes(filter.anomaly)) q=q.eq('anomaly_review_status',filter.anomaly);
+      if(filter.method) q=q.eq('input_method',filter.method);
+      if(filter.slot) q=q.eq('duty_slot',Number(filter.slot));
       if (filter.scan_type) q = q.eq('scan_type', filter.scan_type);
       if (filter.anomaly === 'yes') q = q.eq('is_anomaly', true);
       if (filter.anomaly === 'no')  q = q.eq('is_anomaly', false);
@@ -73,10 +75,10 @@ export default function ScanRecordsPage() {
   useEffect(() => { loadRecords(); }, [loadRecords]);
 
   const filtered = records.filter(r =>
-    !search || [
+    (!filter.mass || r.event?.tipe_event===filter.mass) && (!search || [
       r.user?.nickname, r.user?.nama_panggilan, r.user?.lingkungan,
       r.user?.wilayah, r.scanner?.nickname, r.event?.perayaan, r.event?.nama_event, r.input_method, r.event?.tipe_event, r.duty_slot && "misa "+r.duty_slot
-    ].some(v => String(v ?? '').toLowerCase().includes(search.toLowerCase()))
+    ].some(v => String(v ?? '').toLowerCase().includes(search.toLowerCase())))
   );
 
   const total = filtered.length;
@@ -175,8 +177,14 @@ export default function ScanRecordsPage() {
           <option value="no">Normal saja</option>
           <option value="approved">Disetujui</option><option value="rejected">Ditolak</option>
         </select>
-        {(filter.date || filter.scan_type || filter.anomaly) && (
-          <button onClick={() => { setFilter({ scan_type: '', anomaly: '', date: '' }); setPage(0); }}
+        {Object.entries({method:['manual','qr','import'],slot:['1','2','3','4'],mass:['Mingguan','Misa_Khusus','Misa_Harian']}).map(([k,values])=>
+          <select key={k} className="input w-auto" aria-label={k} value={filter[k as keyof typeof filter]}
+            onChange={e=>{setFilter({...filter,[k]:e.target.value});setPage(0);}}>
+            <option value="">{k==='method'?'Semua metode':k==='mass'?'Semua jenis misa':'Semua jam'}</option>
+            {values.map(v=><option value={v} key={v}>{k==='slot'?'Misa '+v:v.replace('_',' ')}</option>)}
+          </select>)}
+        {Object.values(filter).some(Boolean) && (
+          <button onClick={() => { setFilter({ scan_type: '', anomaly: '', date: '',method:'',slot:'',mass:'' }); setPage(0); }}
             className="btn-ghost text-xs text-gray-400 dark:text-slate-400">Reset filter</button>
         )}
       </div>
@@ -192,7 +200,7 @@ export default function ScanRecordsPage() {
                 <th>Tipe</th>
                 <th>Event</th>
                 <th>Scanner</th>
-                <th>QR</th>
+                <th>Metode</th>
                 <th>Status</th><th>Tindakan</th>
               </tr>
             </thead>
