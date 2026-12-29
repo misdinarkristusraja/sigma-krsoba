@@ -1,3 +1,4 @@
+import {jakartaLocalToISO} from '../lib/jakartaDate';
 import {ActionPanel} from '../components/ActionPanel';
 import {CalendarDays, ChevronRight, Users} from 'lucide-react';
 import {usePreviewUX} from '../components/PreviewUX';
@@ -14,7 +15,7 @@ const slotText=(s:Slot)=>s.name+' Misa '+s.slot+' '+formatWIB(s.starts_at,'dd MM
 const labels = { present:'Hadir', absent:'Absen terkonfirmasi', excused:'Izin', unknown:'Belum diketahui', pending:'Perlu diperiksa', replaced:'Dialihkan' };
 type Person = { id:string; name:string; ordinal:number; state:keyof typeof labels };
 
-export default function DutyRoster({revision,eventId,onScope}:{
+export default function DutyRoster({revision,eventId,onScope,attendance=false}:{attendance?:boolean;
   revision:number;eventId?:string;onScope?:(key:string)=>void;
 }) {
   const simple=usePreviewUX();
@@ -74,7 +75,7 @@ export default function DutyRoster({revision,eventId,onScope}:{
   return <section className="card space-y-3">
     {simple ? <div className="flex flex-wrap items-center gap-3 justify-between">
       <div>
-        <h2 className="font-bold text-lg">{slot?.name || 'Pemeriksaan PIC'}</h2>
+        <h2 className="font-bold text-lg">{slot?.name || (attendance?'Daftar petugas':'Pemeriksaan PIC')}</h2>
         {slot && <p className="text-sm mt-1 text-slate-600 dark:text-slate-300">Misa {slot.slot} · {formatWIB(slot.starts_at,'dd MMM yyyy · HH:mm')} WIB</p>}
       </div>
       {slots.length>0 && (!slot || onScope || slots.length>1) &&
@@ -82,7 +83,7 @@ export default function DutyRoster({revision,eventId,onScope}:{
     </div> : <h2 className="font-semibold">Pemeriksaan PIC per jam misa</h2>}
     {panel==='slots' && <ActionPanel title="Jadwal PIC" close={()=>setPanel(null)}>
       {slots.length>5 && <input className="input" aria-label="Cari jadwal" placeholder="Cari tanggal, misa atau jam" value={query} onChange={e=>setQuery(e.target.value)}/>}
-      {onScope && <button className="btn-outline w-full" onClick={()=>{setKey('');setPanel(null);setSuggestions(null)}}>Semua riwayat presensi</button>}
+      {onScope && !attendance && <button className="btn-outline w-full" onClick={()=>{setKey('');setPanel(null);setSuggestions(null)}}>Semua riwayat presensi</button>}
       <div className="divide-y divide-slate-200 dark:divide-slate-700">
         {slots.filter(s=>slotText(s).toLowerCase().includes(query.trim().toLowerCase())).map(s=>{
           const id=s.event_id+'/'+s.slot;
@@ -109,10 +110,10 @@ export default function DutyRoster({revision,eventId,onScope}:{
       <div role="progressbar" aria-label="Jumlah petugas hadir" aria-valuenow={present} aria-valuemax={list.length} className="h-1.5 rounded-full overflow-hidden bg-slate-200 dark:bg-slate-700">
         <div className="bg-emerald-500 h-full rounded-full" style={{width:100*present/list.length+'%'}}/>
       </div>
-      <p className="text-xs text-slate-600 dark:text-slate-300">Penutupan pukul 23.59 WIB. Biarkan status belum diketahui jika bukti belum cukup.</p>
+      <p className="text-xs text-slate-600 dark:text-slate-300">Penutupan pukul 23.59 WIB. {attendance?'Catat hanya petugas yang hadir.':'Biarkan status belum diketahui jika bukti belum cukup.'}</p>
     </div>}
     {!simple && slot && list.length>0 && <p className="text-sm">Hadir {list.filter(p=>p.state==='present').length} dari {list.length} posisi. Periksa setiap posisi sebelum penutupan pukul 23.59 WIB. Catat kehadiran di halaman Scan.</p>}
-    {slot && list.length>0 && <ReplacementPanel key={key} simple={simple} open={panel==='replace'} toggle={open=>setPanel(open?'replace':null)}>
+    {!attendance && slot && list.length>0 && <ReplacementPanel key={key} simple={simple} open={panel==='replace'} toggle={open=>setPanel(open?'replace':null)}>
       <p className="text-sm my-2">Tempel daftar untuk tanggal yang dipilih. Periksa tanggal dan identitas secara manual. Usulan tidak mengubah jadwal atau presensi.</p>
       <form onSubmit={e=>{
         e.preventDefault();
@@ -131,7 +132,9 @@ export default function DutyRoster({revision,eventId,onScope}:{
     {[...list].sort((a,b)=>simple ? Number(['pending','unknown'].includes(b.state))-Number(['pending','unknown'].includes(a.state)) : 0).map(row=>simple ? <div key={row.id} className="border-t border-slate-200 dark:border-slate-700 flex gap-3 py-2 items-center text-sm">
       <span className="text-slate-500 dark:text-slate-400 w-5 text-center">{row.ordinal}</span>
       <span className="flex-1 font-medium break-words min-w-0">{row.name}</span>
-      {['unknown','absent','excused'].includes(row.state) ?
+      {attendance && row.state==='unknown' ?
+        <button className="btn-outline min-h-11" aria-label={'Catat hadir '+row.name} onClick={()=>setPanel(row)}>Catat hadir</button>
+        : !attendance && ['unknown','absent','excused'].includes(row.state) ?
         <button disabled={busy} className="min-h-11 flex items-center gap-1 text-amber-800 dark:text-amber-300 hover:underline"
           aria-label={row.name+' · '+labels[row.state]+' · Ubah status'}
           onClick={()=>{setPanel(row);setDecision(row.state);setReason('')}}>{labels[row.state]}<ChevronRight size={16}/></button>
@@ -143,7 +146,10 @@ export default function DutyRoster({revision,eventId,onScope}:{
         <option value="unknown">Belum diketahui</option><option value="excused">Izin</option><option value="absent">Absen terkonfirmasi</option>
       </select>}
     </div>)}
-    {panel && typeof panel==='object' && slot && list.includes(panel) && <ActionPanel title={panel.name} close={()=>setPanel(null)}>
+    {attendance && panel && typeof panel==='object' && slot && list.includes(panel) &&
+      <RosterEntry key={panel.id} row={panel} slot={slot} close={()=>setPanel(null)}
+        refresh={()=>{setPanel(null);setVersion(v=>v+1)}}/>}
+    {!attendance && panel && typeof panel==='object' && slot && list.includes(panel) && <ActionPanel title={panel.name} close={()=>setPanel(null)}>
       <p className="text-sm">{slotText(slot)} WIB</p>
       {(['unknown','excused','absent'] as const).map(value=><label key={value} className="flex gap-3 items-center cursor-pointer py-2">
         <input type="radio" name="decision" checked={decision===value} onChange={()=>setDecision(value)}/>{labels[value]}
@@ -160,4 +166,48 @@ function ReplacementPanel({simple,open,toggle,children}:{simple:boolean;open:boo
     <button className="flex items-center gap-2 text-sm font-medium text-brand-800 dark:text-amber-300 min-h-10 hover:underline" onClick={()=>toggle(true)}><Users size={16}/>Periksa daftar pengganti</button>
     {open && <ActionPanel title="Periksa daftar pengganti" close={()=>toggle(false)}>{children}</ActionPanel>}
   </>;
+}
+
+function RosterEntry({row,slot,close,refresh}:{row:Person;slot:Slot;close:()=>void;refresh:()=>void}) {
+  const [member,setMember]=useState<{id:string;nickname:string}|null>(null);
+  const [error,setError]=useState('');
+  const [saving,setSaving]=useState(false);
+  const [time,setTime]=useState(()=>new Date(Date.now()+7*3600000).toISOString().slice(0,16));
+  useEffect(()=>{
+    let live=true;
+    db.from('assignments').select('user_id,users(nickname,nama_panggilan)')
+      .eq('id',row.id).eq('event_id',slot.event_id).eq('slot_number',slot.slot).single()
+      .then(({data,error}:any)=>{
+        if(!live)return;
+        if(error || !data?.users?.nickname || data.users.nama_panggilan!==row.name)
+          setError('Penugasan tidak dapat dipastikan. Muat ulang daftar petugas.');
+        else setMember({id:data.user_id,nickname:data.users.nickname});
+      });
+    return ()=>{live=false};
+  },[slot,row]);
+  async function save(){
+    if(!member || saving)return;
+    setSaving(true);
+    try {
+      const {data,error}=await db.rpc('record_duty',{
+        p_assignment:row.id,p_event:slot.event_id,p_slot:slot.slot,p_member:member.id,
+        p_method:'manual',p_time:jakartaLocalToISO(time),p_reason:'Kehadiran diperiksa langsung dari daftar petugas',
+        p_replaced:null,p_card:null
+      });
+      if(error)throw error;
+      toast.success(row.name+' · '+(data.duplicate?'Sudah tercatat':data.pending?'Menunggu pemeriksaan PIC':'Hadir'));
+      refresh();
+    }catch(e:any){setError(e.message || 'Gagal menyimpan. Periksa riwayat sebelum mencoba lagi.');setSaving(false)}
+  }
+  return <ActionPanel title="Konfirmasi kehadiran" close={()=>{if(!saving)close()}}>
+    <p className="font-bold">{row.name} {member && <span className="font-normal">@{member.nickname}</span>}</p>
+    <p className="text-sm">{slotText(slot)} WIB</p>
+    <label className="block text-sm">Waktu hadir sebenarnya (WIB)
+      <input className="input mt-1" type="datetime-local" value={time} disabled={saving} onChange={e=>setTime(e.target.value)}/>
+    </label>
+    <p className="text-sm">Dengan menyimpan, Anda menyatakan sudah memeriksa kehadiran petugas ini secara langsung. Catatan disimpan sebagai presensi manual.</p>
+    {error && <p role="alert" className="text-red-600 dark:text-red-300">{error}</p>}
+    {!member && error ? <button className="btn-outline" onClick={refresh}>Muat ulang</button> :
+      <button className="btn-primary w-full" disabled={!member || !time || saving} onClick={save}>{saving?'Menyimpan…':'Simpan kehadiran'}</button>}
+  </ActionPanel>;
 }

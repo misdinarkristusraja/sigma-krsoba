@@ -1,3 +1,4 @@
+import DutyRoster from './DutyRoster';
 import {usePreviewUX} from '../components/PreviewUX';
 import {singleCurrentSlot} from '../lib/previewUX';
 import React, { useEffect, useRef, useState, useCallback } from 'react';
@@ -65,6 +66,8 @@ export default function ScanPage() {
   const [camError,  setCamError]  = useState('');
   const simple=usePreviewUX();
   const [showManual, setShowManual]=useState(simple && !cardLink);
+  const [rosterKey,setRosterKey]=useState('');
+  const [other,setOther]=useState(false);
   const [manualNick,    setManualNick]    = useState('');
   const [manualLoading, setManualLoading] = useState(false);
   const [scanChoice, setScanChoice] = useState<{ name: string; options: { label: string; save: () => Promise<void> }[] } | null>(null);
@@ -395,9 +398,12 @@ export default function ScanPage() {
       showResult({status:'warning',message:'Tidak ada jam misa terbit yang dapat Anda catat. Periksa penetapan akun PIC dengan administrator.'});
       return;
     }
-    setOverride({...opts,events});
     const eligible=(allowed || []).filter((s:any)=>events.some(event=>event.id===s.event_id));
-    const current=simple ? singleCurrentSlot<{event_id:string;slot:number;starts_at:string}>(eligible,Date.now()) : undefined;
+    const selectedKey=simple && opts.raw.startsWith('manual:') && rosterKey;
+    const selected=selectedKey && eligible.find((s:any)=>s.event_id+'/'+s.slot===selectedKey);
+    if(selectedKey && !selected){showResult({status:'warning',message:'Jadwal berubah. Pilih kembali jam misa.'});return;}
+    setOverride({...opts,events});
+    const current=selected || (simple ? singleCurrentSlot<{event_id:string;slot:number;starts_at:string}>(eligible,Date.now()) : undefined);
     setOvEventId(current?.event_id || ''); setOvSlot(current?.slot || 0);
     setOvDatetime(localStr);
     setOvReason('');
@@ -543,7 +549,7 @@ export default function ScanPage() {
       events: recentEvents ?? [],
       reason: `Input manual oleh ${profile?.nama_panggilan} (tanpa kartu QR)`,
     });
-    setShowManual(false);setManualLoading(false);
+    setShowManual(simple);setManualLoading(false);
   }
 
   function handleReset() {
@@ -645,7 +651,12 @@ export default function ScanPage() {
 
         {/* Manual input form */}
         {showManual && !result && !override && (
-          <div className={simple?'card w-full':'bg-gray-900 rounded-2xl p-6 max-w-sm w-full'}>
+          <div className={simple?'w-full space-y-3':'bg-gray-900 rounded-2xl p-6 max-w-sm w-full'}>
+            {simple && <>
+              <DutyRoster revision={0} attendance onScope={setRosterKey}/>
+              <button className="btn-outline w-full min-h-11" aria-expanded={other} onClick={()=>setOther(!other)}>{other?'Tutup pencarian':'Cari anggota atau pengganti'}</button>
+            </>}
+            {(!simple || other) && <>
             {simple ? <label htmlFor="manual-member" className="block font-semibold mb-3">Nama pengguna anggota</label> :
             <div className="text-center mb-4">
               <div className="w-12 h-12 bg-gray-800 rounded-full flex items-center justify-center mx-auto mb-2">
@@ -676,7 +687,7 @@ export default function ScanPage() {
                 className="w-full py-2 text-gray-400 text-sm hover:text-white">
                 ← Kembali ke Kamera
               </button>}
-            </form>
+            </form></>}
           </div>
         )}
 

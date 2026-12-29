@@ -1,3 +1,4 @@
+import {weeklyNote,type DraftWeek} from '@/lib/weeklyDraft';
 import { useState, useCallback } from 'react';
 import { supabase as supabaseTyped } from '@/lib/supabase';
 const supabase = supabaseTyped as any;
@@ -37,7 +38,7 @@ export function useAutoAssign(year: number, month: number, onDone: () => void) {
   const [monitorData, setMonitorData] = useState<MonitorStats | null>(null);
   const [monitorLoad, setMonitorLoad] = useState(false);
 
-  const generate = useCallback(async () => {
+  const generate = useCallback(async (plan?:DraftWeek[]) => {
     setGenerating(true);
     const tid = 'gen';
     try {
@@ -55,11 +56,14 @@ export function useAutoAssign(year: number, month: number, onDone: () => void) {
       const { members, bookings, rules } = await loadDutyRotation(supabase);
       if (!members?.length) throw new Error('Tidak ada anggota aktif');
       const weekends = getWeekends(year, month);
+      const chosen=new Map(plan?.map(w=>[w.sunday,w]));
+      if(plan)for(const week of plan)weeklyNote(week,todayStr());
       let created = 0;
       let vacancies = 0;
 
       for (const wk of weekends) {
-        if (wk.saturday < todayStr()) continue;
+        const custom=chosen.get(wk.sunday);
+        if (plan ? !custom : wk.saturday < todayStr()) continue;
         const liturgiMinggu = year === 2026
           ? getStaticLiturgi(wk.sunday)
           : (liturgyData.find((l: any) => l.date === wk.sunday && l.isMinggu) || null);
@@ -78,7 +82,8 @@ export function useAutoAssign(year: number, month: number, onDone: () => void) {
           tanggal_tugas:     wk.sunday,
           perayaan:          eventName,
           warna_liturgi:     warnaLiturgi,
-          jumlah_misa:       4,
+          jumlah_misa:       custom?.slots.length ?? 4,
+          ...(custom ? {draft_note:weeklyNote(custom,todayStr())} : {}),
           status_event:      'Akan_Datang',
           is_draft:          true,
           gcatholic_fetched: liturgyData.length > 0,

@@ -1,3 +1,4 @@
+import {WeeklyDraft} from './components/WeeklyDraft';
 import {ActionPanel} from '@/components/ActionPanel';
 import {usePreviewUX} from '@/components/PreviewUX';
 import React, { useState, useEffect, useCallback } from 'react';
@@ -23,6 +24,7 @@ import { Link } from 'react-router-dom';
 
 export default function ScheduleWeeklyPage() {
   const simple=usePreviewUX();
+  const [planning,setPlanning]=useState(false);
   const [creating,setCreating]=useState(false);
   const { isAdmin } = useAuth();
   const { events, month, setMonth, year, setYear, loading, loadEvents } = useWeeklySchedule();
@@ -364,9 +366,12 @@ export default function ScheduleWeeklyPage() {
           {simple ? activeTab==='jadwal' && <>
             {!selectMode && <button disabled={loading || generating} className="btn-primary gap-2" onClick={()=>setCreating(true)}><Plus size={17}/>{generating?'Menyusun…':'Buat jadwal'}</button>}
             {(events.length>0 || selectMode) && <button className="btn-ghost gap-2" onClick={selectMode?exitSelectMode:enterSelectMode}><ImageDown size={16}/>{selectMode?'Batal pilih':'Unduh gabungan'}</button>}
+            {planning && <WeeklyDraft key={period} month={month} year={year}
+              existing={events.filter(e=>e.tipe_event==='Mingguan').map(e=>e.tanggal_tugas)}
+              close={()=>setPlanning(false)} create={weeks=>{setPlanning(false);void generate(weeks)}}/>}
             {creating && <ActionPanel title={'Buat jadwal · '+period} close={()=>setCreating(false)}>
               {[
-                {name:'Susun draf mingguan',detail:'Buat jadwal otomatis untuk '+period+'.',run:()=>generate()},
+                {name:'Susun draf mingguan',detail:'Pilih pekan dan jam misa untuk '+period+'.',run:()=>setPlanning(true)},
                 {name:'Misa khusus',detail:'Atur satu perayaan dan jam misanya.',run:()=>setShowAddMisa(true)},
                 {name:'Misa Besar',detail:'Susun rangkaian perayaan, PIC dan latihan.',run:()=>setShowMajorMassWizard(true)}
               ].map(choice=><button key={choice.name} className="text-left w-full p-4 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-amber-500/10" onClick={()=>{setCreating(false);choice.run()}}>
