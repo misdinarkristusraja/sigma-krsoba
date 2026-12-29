@@ -71,6 +71,13 @@ describe('majorMassService', () => {
     };
 
     const members = await fetchMajorMassPoolAndScores(mockSupabase, rules);
+    const verified=mockRekap.map(r=>({...r,is_final:true,is_dijadwalkan:true,sessions_required:1,is_hadir_latihan:r.user_id==='u1',events:{is_misa_besar:true}}));
+    mockRekap.splice(0,mockRekap.length,...verified);
+    mockRekap.push({user_id:'u2',is_hadir_tugas:true,poin:99,kondisi:'K1'});
+    const weighted=await fetchMajorMassPoolAndScores(mockSupabase,{...rules,weights:[35,30,20,10,5]});
+    expect(weighted.find(m=>m.id==='u1')?.kScore).toBe(95);
+    expect(weighted.find(m=>m.id==='u2')?.totalHadirTugas).toBe(0);
+    expect(weighted.find(m=>m.id==='u2')?.kScore).toBe(2.5);
 
     expect(members.length).toBe(2);
     const u1 = members.find(m => m.id === 'u1')!;

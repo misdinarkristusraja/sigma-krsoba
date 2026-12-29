@@ -3,13 +3,14 @@ import { AlertTriangle, CheckCircle, ShieldCheck, UserCheck, ArrowRightLeft, Use
 import { MajorMassAllocationResult, AssignedPetugas, MajorMassMember } from '@/types/majorMass';
 
 interface MajorMassPreviewMatrixProps {
+  maxDuty:number;picNames:Record<string,string>;
   allocation: MajorMassAllocationResult;
   onUpdateAllocation: (updated: MajorMassAllocationResult) => void;
   availablePool: MajorMassMember[];
 }
 
 export function MajorMassPreviewMatrix({
-  allocation,
+  allocation, maxDuty, picNames,
   onUpdateAllocation,
   availablePool,
 }: MajorMassPreviewMatrixProps) {
@@ -124,6 +125,7 @@ export function MajorMassPreviewMatrix({
                   </div>
                 </div>
 
+                <div className="text-xs my-2">Usulan PIC · {picNames[slot.config.picUserId || ''] || 'Belum ada'}</div>
                 {(slot.config.sessions ?? (slot.config.rehearsalDate ? [{
                   tanggal: slot.config.rehearsalDate, jam: slot.config.rehearsalTime, catatan: slot.config.rehearsalNotes,
                 }] : [])).map((session, index) => (
@@ -168,7 +170,7 @@ export function MajorMassPreviewMatrix({
 
                       {/* K-Score Badge */}
                       <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300 font-bold">
-                        K: {a.member.kScore}
+                        Skor {a.member.kScore}
                       </span>
 
                       {/* Duty Index (if duty 2) */}
@@ -214,7 +216,11 @@ export function MajorMassPreviewMatrix({
             </p>
             <div className="max-h-60 overflow-y-auto space-y-1">
               {availablePool
-                .filter(m => m.id !== swappingPetugas.currentMemberId)
+                .filter(m => {
+                  const day=allocation.slots.find(s=>s.config.id===swappingPetugas.slotId)?.config.date;
+                  const assigned=allocation.slots.filter(s=>s.assigned.some(a=>a.member.id===m.id));
+                  return !allocation.slots.some(s=>s.config.date===day && s.config.picUserId===m.id) && assigned.length<maxDuty && !assigned.some(s=>s.config.date===day);
+                })
                 .sort((a, b) => b.kScore - a.kScore)
                 .map(m => (
                   <div
@@ -231,7 +237,7 @@ export function MajorMassPreviewMatrix({
                       </span>
                     </div>
                     <span className="font-bold text-amber-600 dark:text-amber-400 text-xs">
-                      K: {m.kScore}
+                      Skor {m.kScore}
                     </span>
                   </div>
                 ))}

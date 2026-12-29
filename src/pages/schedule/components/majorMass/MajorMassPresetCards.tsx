@@ -1,3 +1,4 @@
+import {easterSeries} from '@/lib/majorTemplates';
 import React from 'react';
 import { Sparkles, Calendar, Church } from 'lucide-react';
 import { MajorMassSlotConfig, MajorMassRules } from '@/types/majorMass';
@@ -13,7 +14,7 @@ export function MajorMassPresetCards({ onSelectPreset, selectedType }: MajorMass
   const validEaster = Number.isFinite(+easter) && easter.getUTCDay() === 0;
 
   const handleNatalPreset = () => {
-    const year = new Date().getFullYear();
+    const year = new Date().getFullYear() + Number(new Date().toISOString().slice(5,10)>'12-25');
     const slots: MajorMassSlotConfig[] = [
       {
         id: `natal-1`,
@@ -75,78 +76,7 @@ export function MajorMassPresetCards({ onSelectPreset, selectedType }: MajorMass
   const handlePekanSuciPreset = () => {
     if (!validEaster) return;
     const year = easter.getUTCFullYear();
-    const day = (offset: number) => new Date(+easter + offset * 86400000).toISOString().slice(0, 10);
-    const slots: MajorMassSlotConfig[] = [
-      {
-        id: `ps-1`,
-        color: 'Merah',
-        name: `Minggu Palma`,
-        date: day(-7),
-        time: '08:00',
-        quota: 8,
-        priorityRank: 5,
-        rehearsalDate: day(-8),
-        rehearsalTime: '17:00',
-        rehearsalNotes: 'Latihan Prosesi Daun Palma',
-      },
-      {
-        id: `ps-2`,
-        name: `Kamis Putih I`,
-        date: day(-3),
-        time: '17:00',
-        quota: 10,
-        priorityRank: 3,
-        rehearsalDate: day(-5),
-        rehearsalTime: '18:00',
-        rehearsalNotes: 'Latihan Pembasuhan Kaki & Tuguran',
-      },
-      {
-        id: `ps-3`,
-        color: 'Merah',
-        name: `Jumat Agung I`,
-        date: day(-2),
-        time: '15:00',
-        quota: 10,
-        priorityRank: 4,
-        rehearsalDate: day(-4),
-        rehearsalTime: '18:00',
-        rehearsalNotes: 'Latihan Penghormatan Salib',
-      },
-      {
-        id: `ps-4`,
-        name: `Vigili Paskah / Malam Paskah I`,
-        date: day(-1),
-        time: '17:30',
-        quota: 12,
-        priorityRank: 1,
-        rehearsalDate: day(-2),
-        rehearsalTime: '19:00',
-        rehearsalNotes: 'Latihan Upacara Cahaya & Air Suci',
-      },
-      {
-        id: `ps-5`,
-        name: `Vigili Paskah / Malam Paskah II`,
-        date: day(-1),
-        time: '20:30',
-        quota: 12,
-        priorityRank: 2,
-        rehearsalDate: day(-2),
-        rehearsalTime: '20:30',
-        rehearsalNotes: 'Latihan Upacara Cahaya & Air Suci Sesi 2',
-      },
-      {
-        id: `ps-6`,
-        name: `Misa Hari Raya Paskah`,
-        date: day(0),
-        time: '08:00',
-        quota: 8,
-        priorityRank: 6,
-        rehearsalDate: day(-1),
-        rehearsalTime: '10:00',
-        rehearsalNotes: 'Latihan Misa Hari Raya Paskah',
-      },
-    ];
-
+    const slots=easterSeries(easterDate);
     onSelectPreset('pekan_suci', slots, {
       seriesType: 'pekan_suci',
       seriesName: `Pekan Suci ${year}`,
@@ -154,12 +84,14 @@ export function MajorMassPresetCards({ onSelectPreset, selectedType }: MajorMass
       balanceSeniorJunior: true,
       seniorRatio: 0.5,
       k6PenaltyWeight: 5,
-      avoidConsecutiveDays: true,
+      avoidConsecutiveDays: false,
     });
   };
 
   return (
     <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mb-6">
+      {['Misa Pelindung','Misa khusus','Buat sendiri'].map(name=><button key={name} type="button" className="btn-outline"
+        onClick={()=>onSelectPreset('custom',[],{seriesType:'custom',seriesName:name==='Buat sendiri'?'':name,maxDutyPerMember:2})}>{name}</button>)}
       <label className="text-sm font-medium md:col-span-2">Tanggal Minggu Paskah (jadwal paroki)
         <input type="date" className="input mt-1 max-w-xs" value={easterDate} onChange={e => setEasterDate(e.target.value)} />
         {easterDate && !validEaster && <span className="ml-2 text-red-600">Pilih tanggal hari Minggu.</span>}
@@ -208,7 +140,7 @@ export function MajorMassPresetCards({ onSelectPreset, selectedType }: MajorMass
               <span className="text-[11px] px-2 py-0.5 rounded-full bg-purple-100 text-purple-800 dark:bg-purple-900/40 dark:text-purple-300 font-medium">Maks. 2x Tugas</span>
             </h4>
             <p className="text-xs text-gray-500 dark:text-slate-400 mt-1">
-              6 Misa (Palma, Kamis Putih, Jumat Agung, Vigili 1 & 2, Paskah). Multi-duty bertingkat dengan anti-bentrok tanggal.
+              14 misa dari Palma hingga Paskah. Sesuaikan contoh jam, kuota dan latihan dengan jadwal paroki.
             </p>
           </div>
         </div>

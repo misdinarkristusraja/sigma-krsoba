@@ -1,3 +1,5 @@
+import {batchMasses} from '@/lib/majorTemplates';
+import {ActionPanel} from '@/components/ActionPanel';
 import React from 'react';
 import { Plus, Trash2, Clock, Calendar, ArrowUp, ArrowDown } from 'lucide-react';
 import { MajorMassSlotConfig } from '@/types/majorMass';
@@ -8,6 +10,8 @@ interface MajorMassSlotEditorProps {
 }
 
 export function MajorMassSlotEditor({ slots, onChangeSlots }: MajorMassSlotEditorProps) {
+  const [bulk,setBulk]=React.useState(false);
+  const [error,setError]=React.useState('');
   const handleAddSlot = () => {
     const today = new Date().toISOString().split('T')[0];
     const newSlot: MajorMassSlotConfig = {
@@ -66,6 +70,24 @@ export function MajorMassSlotEditor({ slots, onChangeSlots }: MajorMassSlotEdito
         </button>
       </div>
 
+      <button type="button" className="btn-outline" onClick={()=>{setError('');setBulk(true)}}>Tambah beberapa jam misa</button>
+      {bulk && <ActionPanel title="Tambah misa sekaligus" close={()=>setBulk(false)}>
+        <form className="space-y-3" onSubmit={e=>{
+          e.preventDefault();
+          const data=new FormData(e.currentTarget);
+          try{
+            const more=batchMasses(String(data.get('date')),String(data.get('title')),String(data.get('times')),Number(data.get('quota')),slots);
+            onChangeSlots([...slots,...more]);setBulk(false);
+          }catch(err:any){setError(err.message)}
+        }}>
+          <label className="label">Nama perayaan<input name="title" required className="input"/></label>
+          <label className="label">Tanggal<input name="date" required type="date" className="input"/></label>
+          <label className="label">Jam WIB, pisahkan dengan koma<input name="times" placeholder="06:00, 08:00, 17:30" required className="input"/></label>
+          <label className="label">Petugas per misa<input name="quota" type="number" min="1" max="30" defaultValue={8} required className="input"/></label>
+          {error && <p role="alert">{error}</p>}
+          <button type="submit" className="btn-primary">Tambahkan ke rangkaian</button>
+        </form>
+      </ActionPanel>}
       <div className="space-y-3">
         {slots.map((slot, index) => (
           <div

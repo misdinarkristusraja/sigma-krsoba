@@ -10,7 +10,7 @@ export function draftVacancies(ev:WeeklyEvent,rotation:Awaited<ReturnType<typeof
   const occupied=new Set(ev.assignments.map(a=>a.user_id));
   const members=rotation.members.filter(m=>!occupied.has(m.id));
   const bookings=rotation.bookings.filter(b=>b.event_id!==ev.id);
-  const dates=indexDutyDates(bookings);
+  const dates=indexDutyDates(bookings.filter(b=>!b.series));
   const slots=massSlots(ev).filter(s=>s.tanggal>=today).map(s=>{
     const taken=ev.assignments.filter(a=>a.slot_number===s.slot);
     const quota=s.quota ?? ev.jumlah_petugas ?? 8;
@@ -25,7 +25,7 @@ export function draftVacancies(ev:WeeklyEvent,rotation:Awaited<ReturnType<typeof
     const reasons:Record<string,number>={};
     for(const member of members){
       if(selected.some(r=>r.user_id===member.id))continue;
-      const result=assessDuty(member,dates.get(member.id)||[],slot,rotation.rules);
+      const result=bookings.some(b=>b.series && b.user_id===member.id && b.date===slot.tanggal)?'Misa Besar di hari yang sama':assessDuty(member,dates.get(member.id)||[],slot,rotation.rules);
       const key=typeof result==='string'?result:rows.some(r=>r.user_id===member.id)?'Dipilih di jam lain':'Cadangan';
       reasons[key]=(reasons[key]||0)+1;
     }

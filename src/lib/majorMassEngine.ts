@@ -1,5 +1,5 @@
 import type { majorMassRotation } from './dutyRotation';
-import {
+import type {
   MajorMassMember,
   MajorMassSlotConfig,
   MajorMassRules,
@@ -64,7 +64,7 @@ export function allocateMajorMassSlots(
   const warnings: string[] = [];
 
   // Allocation Rounds (Round 1: primary assignment, Round 2: secondary assignment for Pekan Suci)
-  const maxRounds = Math.max(1, rules.maxDutyPerMember);
+  const maxRounds = Math.min(2, Math.max(1, rules.maxDutyPerMember));
 
   for (let round = 1; round <= maxRounds; round++) {
     for (const slot of sortedSlots) {
@@ -74,8 +74,8 @@ export function allocateMajorMassSlots(
 
       let seniorTarget = rules.balanceSeniorJunior
         ? Math.round(slot.quota * rules.seniorRatio)
-        : needed;
-      let juniorTarget = slot.quota - seniorTarget;
+        : 0;
+      let juniorTarget = rules.balanceSeniorJunior ? slot.quota - seniorTarget : 0;
 
       const currentSeniors = assigned.filter(a => a.member.isSenior).length;
       const currentJuniors = assigned.filter(a => !a.member.isSenior).length;
@@ -89,7 +89,7 @@ export function allocateMajorMassSlots(
         const ordered = rotation ? pool.flatMap(member => {
           const priority = rotation(member.id, slot.date, slot.time, memberDates.get(member.id)!);
           return priority ? [{ member, ...priority }] : [];
-        }).sort((a, b) => a.last - b.last || a.load - b.load || b.member.kScore - a.member.kScore
+        }).sort((a, b) => b.member.kScore - a.member.kScore || a.load - b.load || a.last - b.last
           || a.member.id.localeCompare(b.member.id)).map(row => row.member) : pool;
         for (const candidate of ordered) {
           if (picked.length >= count) break;

@@ -1,3 +1,4 @@
+import {ActionPanel} from '../components/ActionPanel';
 import {usePreviewUX} from '../components/PreviewUX';
 import DutyRoster from './DutyRoster';
 import { useCallback, useEffect, useState } from 'react';
@@ -23,7 +24,8 @@ function EventEditor({ event, organizer, reload }: { event: Event; organizer: bo
   const [roster, setRoster] = useState(event.users);
   const [sessions, setSessions] = useState(event.sessions);
   const [people, setPeople] = useState<Person[]>([]);
-  const [person, setPerson] = useState('');
+  const [selection,setSelection]=useState<Person[]|null>(null);
+  const [query,setQuery]=useState('');
   const [note, setNote] = useState('');
   const [saving, setSaving] = useState(false);
   const draftChanged = date !== slot.tanggal || time !== slot.jam.replace('.', ':')
@@ -105,17 +107,23 @@ function EventEditor({ event, organizer, reload }: { event: Event; organizer: bo
               {member.name} <button type="button" aria-label={'Hapus ' + member.name} onClick={() => setRoster(list => list.filter(item => item.id !== member.id))}>×</button>
             </li>)}
           </ul>
-          <div className="flex gap-2">
-            <select aria-label="Pilih petugas" className="input" value={person} onChange={e => setPerson(e.target.value)}>
-              <option value="">Pilih petugas</option>
-              {people.filter(p => p.eligible && !roster.some(member => member.id === p.id)).map(p => <option key={p.id} value={p.id}>{p.nama_panggilan}</option>)}
-            </select>
-            <button type="button" className="btn-secondary shrink-0" disabled={!person || roster.length >= event.quota} onClick={() => {
-              const selected = people.find(p => p.id === person);
-              if (selected) setRoster(list => [...list, { id: selected.id, name: selected.nama_panggilan }]);
-              setPerson('');
-            }}>Tambah petugas</button>
-          </div>
+          <button className="btn-outline" disabled={saving || roster.length>=event.quota} onClick={()=>{setQuery('');setSelection([])}}>Pilih beberapa petugas</button>
+          {selection && <ActionPanel title="Tambah petugas" close={()=>setSelection(null)}>
+            <input className="input" value={query} aria-label="Cari nama petugas" placeholder="Cari nama" onChange={e=>setQuery(e.target.value)}/>
+            <div className="max-h-[42vh] overflow-y-auto">
+              {people.filter(p=>p.eligible && !roster.some(m=>m.id===p.id) && p.nama_panggilan.toLowerCase().includes(query.trim().toLowerCase())).map(p=>{
+                const checked=selection.some(m=>m.id===p.id);
+                return <label className="flex gap-3 items-center min-h-11" key={p.id}>
+                  <input type="checkbox" checked={checked} disabled={!checked && selection.length+roster.length>=event.quota}
+                    onChange={()=>setSelection(checked?selection.filter(m=>m.id!==p.id):[...selection,p])}/>{p.nama_panggilan}
+                </label>
+              })}
+            </div>
+            <button className="btn-primary w-full" disabled={!selection.length || selection.length+roster.length>event.quota}
+              onClick={()=>{setRoster([...roster,...selection.map(p=>({id:p.id,name:p.nama_panggilan}))]);setSelection(null)}}>
+              Tambahkan {selection.length} petugas · {event.quota-roster.length} posisi kosong
+            </button>
+          </ActionPanel>}
           <div className="flex flex-wrap gap-2">
             <button className="btn-secondary" disabled={saving} onClick={() => void save('draft')}>Simpan draft misa</button>
             {organizer && <button className="btn-primary" disabled={saving || draftChanged} onClick={() => void save('publish')}>{event.seriesType === 'pekan_suci' ? 'Terbitkan rangkaian' : 'Terbitkan perayaan'}</button>}

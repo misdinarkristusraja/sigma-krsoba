@@ -30,6 +30,7 @@ export interface MajorMassMember {
 export interface MajorMassRules {
   seriesType: 'natal' | 'pekan_suci' | 'custom';
   seriesName: string;
+  weights?:number[];
   evalStartDate: string;
   evalEndDate: string;
   maxDutyPerMember: number;     // 1 for Natal, 2 for Pekan Suci

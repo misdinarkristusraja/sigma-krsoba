@@ -104,7 +104,7 @@ export function useAutoAssign(year: number, month: number, onDone: () => void) {
         }
         for (const row of assignments) {
           const slot = slots.find(entry => entry.slot === row.slot_number)!;
-          bookings.push({ user_id: row.user_id, date: slot.tanggal });
+          bookings.push({ user_id: row.user_id, date: slot.tanggal, time:slot.jam });
         }
         vacancies += slots.length * PETUGAS_PER_SLOT - assignments.length;
         created++;

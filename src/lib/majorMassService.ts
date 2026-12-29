@@ -1,5 +1,5 @@
-import { SupabaseClient } from '@supabase/supabase-js';
-import {
+import type { SupabaseClient } from '@supabase/supabase-js';
+import type {
   MajorMassMember,
   MajorMassRules,
   MajorMassAllocationResult,
@@ -29,7 +29,7 @@ export async function fetchMajorMassPoolAndScores(
 
   // Fetch event results by the actual date of the duty.
   const rekapData = await fetchAllPages<any>((from, to) => supabase
-    .from('rekap_poin_acara').select('user_id,poin,kondisi,is_hadir_tugas,service_date,events!inner(is_draft)')
+    .from('rekap_poin_acara').select('user_id,poin,kondisi,is_hadir_tugas,is_dijadwalkan,is_final,is_hadir_latihan,sessions_required,service_date,events!inner(is_draft,is_misa_besar)')
     .eq('events.is_draft',false).gte('service_date', rules.evalStartDate).lte('service_date', rules.evalEndDate)
     .order('event_id').order('user_id').range(from, to));
 
@@ -57,8 +57,22 @@ export async function fetchMajorMassPoolAndScores(
     if (r.is_hadir_tugas && dutyCountMap[r.user_id] !== undefined) dutyCountMap[r.user_id]++;
   }
 
-  return users.map((u: any): MajorMassMember => {
-    const kScore = calculateMemberScore({
+  const verified=rekapData.filter(r=>r.is_final===true);
+  const stats=users.map((u:any)=>{
+    const rows=verified.filter(r=>r.user_id===u.id);
+    const served=rows.filter(r=>r.is_hadir_tugas);
+    const scheduled=rows.filter(r=>r.is_dijadwalkan && r.kondisi!=='K5');
+    const training=rows.filter(r=>r.is_dijadwalkan && r.sessions_required>0 && r.kondisi!=='K5');
+    return {u,served:served.length,rate:scheduled.filter(r=>r.is_hadir_tugas).length/(scheduled.length||1),
+      practice:training.filter(r=>r.is_hadir_latihan).length/(training.length||1),
+      major:served.filter(r=>r.events?.is_misa_besar).length,scheduled:scheduled.length,
+      k6:rows.filter(r=>r.kondisi==='K6').length};
+  });
+  const max=(key:'served'|'major'|'scheduled')=>Math.max(1,...stats.map((s:any)=>s[key]));
+  const serviceMax=max('served'),majorMax=max('major'),scheduledMax=max('scheduled');
+  return stats.map(({u,served,rate,practice,major,scheduled,k6}:any): MajorMassMember => {
+    const parts=[served/serviceMax,rate,practice,major/majorMax,1-scheduled/scheduledMax];
+    const kScore = rules.weights ? Math.round(100*rules.weights.reduce((n,w,i)=>n+w*parts[i],0))/100 : calculateMemberScore({
       rekapPoints: pointsMap[u.id] || 0,
       hadirTugasCount: dutyCountMap[u.id] || 0,
       k6Count: k6CountMap[u.id] || 0,
@@ -73,8 +87,8 @@ export async function fetchMajorMassPoolAndScores(
       pendidikan: u.pendidikan,
       lingkungan: u.lingkungan,
       kScore,
-      totalHadirTugas: dutyCountMap[u.id] || 0,
-      k6Count: k6CountMap[u.id] || 0,
+      totalHadirTugas: rules.weights ? served : dutyCountMap[u.id] || 0,
+      k6Count: rules.weights ? k6 : k6CountMap[u.id] || 0,
       isSenior: isSeniorMember(u.pendidikan),
     };
   });

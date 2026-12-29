@@ -29,7 +29,7 @@ export function parseRotation(value: string | null | undefined): RotationRules {
 }
 
 export interface Candidate { role?:string; status_jadwal?:string; leave?:{starts:string;ends:string}[]; id: string; created_at: string; nama_panggilan?: string; lingkungan?: string }
-export interface DutyBooking { user_id: string; date: string; event_id?:string; draft?:boolean }
+export interface DutyBooking { user_id: string; date: string; event_id?:string; draft?:boolean; time?:string; series?:string|null }
 
 export function isJunior(createdAt: string, dutyDate: string): boolean {
   const created = new Date(createdAt);
@@ -78,8 +78,14 @@ export function majorMassRotation(rotation: Awaited<ReturnType<typeof loadDutyRo
   const dates = indexDutyDates(rotation.bookings);
   return (id: string, date: string, time: string, pending: Set<string>) => {
     const member = members.get(id);
-    const history = [...(dates.get(id) || []), ...Array.from(pending, dayNumber)];
-    return member ? dutyPriority(member, history, { slot: 1, tanggal: date, jam: time }, rotation.rules) : null;
+    if(!member || pending.size>=2 || pending.has(date))return null;
+    const history=dates.get(id) || [];
+    if(history.includes(dayNumber(date)))return null;
+    // Major series have a separate cap. Preserve leave, readiness and time restrictions.
+    const eligible=dutyPriority(member,[],{slot:1,tanggal:date,jam:time},rotation.rules);
+    if(!eligible)return null;
+    const past=history.filter(d=>d>=dayNumber(periodStart(date)) && d<dayNumber(date));
+    return {last:Math.max(-Infinity,...past),load:past.filter(d=>dayNumber(date)-d<28).length};
   };
 }
 
@@ -87,13 +93,20 @@ export function allocateDuties(
   members: Candidate[], slots: ParsedSlotSchedule[], bookings: DutyBooking[], rules: RotationRules, quota: number,
 ) {
   const owners = new Map<string,number>();
-  const dates = indexDutyDates(bookings);
+  const regular=bookings.filter(b=>!b.series);
+  const dates=indexDutyDates(regular);
+  const reserved=new Set(bookings.filter(b=>b.series).map(b=>b.user_id+'/'+b.date));
+  const lastTime=new Map<string,DutyBooking>();
+  for(const b of regular)if(b.time && b.date>(lastTime.get(b.user_id)?.date||''))lastTime.set(b.user_id,b);
   const options = slots.map(slot => {
     const candidates = members.flatMap(member => {
+      if(reserved.has(member.id+'/'+slot.tanggal))return [];
+      const last=lastTime.get(member.id);
+      const repeat=Number(last && last.date>=periodStart(slot.tanggal) && last.time?.replace('.',':')===slot.jam.replace('.',':') || false);
       const priority = dutyPriority(member, dates.get(member.id) || [], slot, rules);
-      return priority ? [{ id: member.id, ...priority }] : [];
+      return priority ? [{ id: member.id, repeat, ...priority }] : [];
     });
-    candidates.sort((a, b) => a.last - b.last || a.load - b.load || a.id.localeCompare(b.id));
+    candidates.sort((a, b) => a.last - b.last || a.load - b.load || a.repeat-b.repeat || a.id.localeCompare(b.id));
     return { slot, candidates };
   }).sort((a, b) => a.candidates.length - b.candidates.length || a.slot.slot - b.slot.slot);
 
@@ -126,6 +139,18 @@ export function allocateDuties(
       match(seats.length-1,new Set());
     }
   }
+  // Swap already selected people only if both qualify and fewer times repeat.
+  const ranks=new Map(options.map(o=>[o,new Map(o.candidates.map(c=>[c.id,c.repeat]))]));
+  for(const [id,i] of owners){
+    const here=ranks.get(seats[i])!;
+    if(!here.get(id))continue;
+    for(const [other,j] of owners){
+      const there=ranks.get(seats[j])!;
+      if(there.get(id)===0 && here.get(other)===0){
+        owners.set(id,j);owners.set(other,i);break;
+      }
+    }
+  }
   return options.flatMap(option=>option.candidates
     .filter(c=>owners.has(c.id) && seats[owners.get(c.id)!]===option)
     .map((c,i)=>({user_id:c.id,slot_number:option.slot.slot,position:i+1})))
@@ -139,7 +164,7 @@ export async function loadDutyRotation(db: any) {
       .eq('is_suspended', false).eq('status_jadwal','Siap_Bertugas').in('role', ['Pengurus','Misdinar_Aktif']).order('id').range(from, to)),
     fetchAllPages<{ event_id:string; user_id: string; slot_number: number; events: Parameters<typeof massSlots>[0] }>((from, to) =>
       db.from('assignments')
-        .select('id, event_id, user_id, slot_number, events!inner(tanggal_tugas, tipe_event, draft_note, jumlah_misa, is_draft)')
+        .select('id, event_id, user_id, slot_number, events!inner(tanggal_tugas, tipe_event, draft_note, jumlah_misa, is_draft, major_mass_series_id)')
         .order('id').range(from, to)),
     fetchAllPages<{user_id:string;starts:string;ends:string}>((a,b)=>db.from('duty_leave').select('id,user_id,starts,ends').order('id').range(a,b)),
   ]);
@@ -147,7 +172,7 @@ export async function loadDutyRotation(db: any) {
   const bookings: DutyBooking[] = rows.flatMap(row => {
     const draft=!!(row.events as { is_draft?: boolean }).is_draft;
     const slot = massSlots(row.events).find(entry => entry.slot === row.slot_number);
-    return slot?.tanggal ? [{ user_id: row.user_id, date: slot.tanggal, event_id:row.event_id, draft }] : [];
+    return slot?.tanggal ? [{ user_id: row.user_id, date: slot.tanggal, event_id:row.event_id, draft,time:slot.jam,series:(row.events as {major_mass_series_id?:string}).major_mass_series_id }] : [];
   });
   return { rules: parseRotation(settings.data?.value), members:members
     .map(m=>({...m, leave:leave.filter(l=>l.user_id===m.id)})), bookings };

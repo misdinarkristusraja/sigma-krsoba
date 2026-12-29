@@ -1,3 +1,4 @@
+import {DEFAULT_WEIGHTS} from '@/lib/majorTemplates';
 import React, { useState, useEffect } from 'react';
 import { X, Sparkles, Sliders, CheckCircle2, ArrowRight, ArrowLeft, Save, Send, Loader2 } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -28,8 +29,9 @@ export function MajorMassWizardModal({ isOpen, onClose, onComplete }: MajorMassW
   const todayStr = jakartaDate(today);
 
   const [rules, setRules] = useState<MajorMassRules>({
+    weights:[...DEFAULT_WEIGHTS],
     seriesType: 'natal',
-    seriesName: 'Natal ' + todayStr.slice(0, 4),
+    seriesName: 'Natal ' + (Number(todayStr.slice(0,4))+Number(todayStr.slice(5)>'12-25')),
     evalStartDate: sixMonthsAgo,
     evalEndDate: todayStr,
     maxDutyPerMember: 1,
@@ -40,6 +42,7 @@ export function MajorMassWizardModal({ isOpen, onClose, onComplete }: MajorMassW
   });
 
   const [slots, setSlots] = useState<MajorMassSlotConfig[]>([]);
+  const [picNames,setPicNames]=useState<Record<string,string>>({});
   const [memberPool, setMemberPool] = useState<MajorMassMember[]>([]);
   const [allocation, setAllocation] = useState<MajorMassAllocationResult | null>(null);
   useEffect(() => { setAllocation(null); }, [slots, rules]);
@@ -47,7 +50,7 @@ export function MajorMassWizardModal({ isOpen, onClose, onComplete }: MajorMassW
   // Initialize with Natal preset on first open
   useEffect(() => {
     if (isOpen && slots.length === 0) {
-      const year = new Date().getFullYear();
+      const year = Number(todayStr.slice(0,4))+Number(todayStr.slice(5)>'12-25');
       setSlots([
         {
           id: `natal-1`,
@@ -95,7 +98,7 @@ export function MajorMassWizardModal({ isOpen, onClose, onComplete }: MajorMassW
         },
       ]);
     }
-  }, [isOpen, slots.length]);
+  }, [isOpen]);
 
   const requestId = React.useRef<string | undefined>(undefined);
   if (!isOpen) return null;
@@ -106,10 +109,18 @@ export function MajorMassWizardModal({ isOpen, onClose, onComplete }: MajorMassW
     presetRules: Partial<MajorMassRules>
   ) => {
     setSlots(presetSlots);
+    requestId.current=undefined;
     setRules(r => ({ ...r, ...presetRules }));
   };
 
   const handleRunSimulation = async () => {
+    if(!rules.seriesName.trim() || rules.evalStartDate>rules.evalEndDate || !rules.evalStartDate || !rules.evalEndDate ||
+      rules.weights?.some(w=>!Number.isFinite(w)||w<0) || rules.weights?.reduce((a,b)=>a+b,0)!==100){
+      toast.error('Periksa nama, periode dan total bobot 100%.');return;
+    }
+    if(new Set(slots.map(s=>s.date+s.time)).size!==slots.length || slots.some(s=>!s.name.trim()||!s.date||!s.time||s.quota<1||s.quota>30)){
+      toast.error('Periksa nama, kuota dan jam yang bertabrakan.');return;
+    }
     if (slots.length === 0) {
       toast.error('Tambahkan minimal 1 misa dalam rangkaian.');
       return;
@@ -117,7 +128,7 @@ export function MajorMassWizardModal({ isOpen, onClose, onComplete }: MajorMassW
     setLoading(true);
     const tid = 'sim-load';
     try {
-      toast.loading('Menghitung riwayat tugas dan poin anggota…', { id: tid });
+      toast.loading('Memeriksa riwayat kehadiran dan jadwal…', { id: tid });
       const [pool, rotation] = await Promise.all([fetchMajorMassPoolAndScores(supabase, rules), loadDutyRotation(supabase)]);
       if (!pool || pool.length === 0) {
         throw new Error('Tidak ada anggota misdinar aktif yang ditemukan.');
@@ -125,6 +136,21 @@ export function MajorMassWizardModal({ isOpen, onClose, onComplete }: MajorMassW
       setMemberPool(pool);
 
       const result = allocateMajorMassSlots(pool, slots, rules, majorMassRotation(rotation));
+      const officers=rotation.members.filter(m=>m.role==='Pengurus');
+      setPicNames(Object.fromEntries(officers.map(m=>[m.id,m.nama_panggilan || 'Pengurus'])));
+      const loads=new Map<string,number>();
+      const taken=new Set(result.slots.flatMap(s=>s.assigned.map(a=>a.member.id+'/'+s.config.date)));
+      for(const entry of result.slots){
+        const {date}=entry.config;
+        const pic=officers.filter(m=>!taken.has(m.id+'/'+date)
+          && !m.leave.some(l=>l.starts<=date && l.ends>=date)
+          && !rotation.bookings.some(b=>b.user_id===m.id && b.date===date))
+          .sort((a,b)=>(loads.get(a.id)||0)-(loads.get(b.id)||0))[0];
+        if(!pic){result.warnings.push('Tetapkan PIC untuk '+entry.config.name+' sebelum terbit.');continue}
+        entry.config={...entry.config,picUserId:pic.id};
+        taken.add(pic.id+'/'+date);
+        loads.set(pic.id,(loads.get(pic.id)||0)+1);
+      }
       requestId.current = crypto.randomUUID();
       setAllocation(result);
       setCurrentStep(3);
@@ -148,7 +174,7 @@ export function MajorMassWizardModal({ isOpen, onClose, onComplete }: MajorMassW
         for (const booking of slot.assigned) {
           const id = booking.member.id;
           const dates = pending.get(id) || new Set<string>();
-          if (!check(id, slot.config.date, slot.config.time, dates)) {
+          if (dates.size>=rules.maxDutyPerMember || !check(id, slot.config.date, slot.config.time, dates)) {
             throw new Error('Jadwal anggota berubah atau melampaui aturan rotasi. Jalankan simulasi kembali.');
           }
           dates.add(slot.config.date);
@@ -183,7 +209,7 @@ export function MajorMassWizardModal({ isOpen, onClose, onComplete }: MajorMassW
                 Wizard Penjadwalan Misa Besar
               </h3>
               <p className="text-xs text-gray-400 dark:text-slate-400">
-                Natal & Pekan Suci berbasis K-Score, Senior-Junior mix & Gladi Bersih
+                Susun misa, latihan, petugas dan usulan PIC
               </p>
             </div>
           </div>
@@ -218,7 +244,7 @@ export function MajorMassWizardModal({ isOpen, onClose, onComplete }: MajorMassW
                 : 'text-gray-500 dark:text-slate-400 hover:text-gray-900'
             }`}
           >
-            <span>2. Aturan & Bobot K</span>
+            <span>2. Aturan dan bobot</span>
           </button>
 
           <span className="text-gray-300 dark:text-slate-700">➔</span>
@@ -272,8 +298,7 @@ export function MajorMassWizardModal({ isOpen, onClose, onComplete }: MajorMassW
                   <Sliders size={16} /> Konfigurasi Algoritma Alokasi
                 </h4>
                 <p>
-                  Sistem akan menghitung akumulasi poin dari rekap kondisi K (K1, K2a, K3a, dll.)
-                  dalam rentang tanggal cut-off, lalu memprioritaskan skor tertinggi untuk slot misa teratas.
+                  Prioritas berdasarkan kehadiran final. Setiap anggota mendapat maksimal dua tugas per rangkaian pada tanggal berbeda. Cuti dan benturan tetap diperiksa.
                 </p>
               </div>
 
@@ -339,7 +364,7 @@ export function MajorMassWizardModal({ isOpen, onClose, onComplete }: MajorMassW
                     />
                     <div>
                       <span className="font-bold text-sm">Hingga 2x Tugas (Pekan Suci)</span>
-                      <p className="text-xs text-gray-500 dark:text-slate-400">Anggota peringkat atas boleh bertugas 2 kali pada misa yang berbeda.</p>
+                      <p className="text-xs text-gray-500 dark:text-slate-400">Tugas kedua harus pada tanggal yang berbeda.</p>
                     </div>
                   </label>
                 </div>
@@ -372,30 +397,21 @@ export function MajorMassWizardModal({ isOpen, onClose, onComplete }: MajorMassW
                 </div>
               </div>
 
-              {/* K6 Penalty Weight */}
-              <div>
-                <label className="label">Bobot Pengurang Absen (K6 Penalty)</label>
-                <div className="flex items-center gap-3">
-                  <input
-                    type="range"
-                    min="0"
-                    max="15"
-                    step="1"
-                    className="flex-1 accent-brand-800 dark:accent-amber-500"
-                    value={rules.k6PenaltyWeight}
-                    onChange={e => setRules(r => ({ ...r, k6PenaltyWeight: Number(e.target.value) }))}
-                  />
-                  <span className="text-sm font-bold text-brand-800 dark:text-amber-400 w-16 text-right">
-                    -{rules.k6PenaltyWeight} poin / K6
-                  </span>
-                </div>
-              </div>
+              <fieldset className="grid gap-2 sm:grid-cols-2">
+                <legend className="font-semibold mb-2">Bobot skor · total {rules.weights?.reduce((a,b)=>a+b,0)}%</legend>
+                {['Jumlah tugas dihadiri','Persentase hadir tugas','Kehadiran latihan','Pengalaman Misa Besar','Pemerataan kesempatan'].map((label,i)=>
+                  <label className="label" key={label}>{label} (%)
+                    <input className="input" type="number" min={0} max={100} value={rules.weights![i]}
+                      onChange={e=>setRules({...rules,weights:rules.weights!.map((w,j)=>i===j?Number(e.target.value):w)})}/>
+                  </label>)}
+              </fieldset>
             </div>
           )}
 
           {/* STEP 3: Preview Matrix & Final Adjustment */}
           {currentStep === 3 && allocation && (
             <MajorMassPreviewMatrix
+              picNames={picNames} maxDuty={rules.maxDutyPerMember}
               allocation={allocation}
               onUpdateAllocation={setAllocation}
               availablePool={memberPool}
